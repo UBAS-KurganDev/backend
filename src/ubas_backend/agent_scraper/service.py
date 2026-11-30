@@ -16,6 +16,7 @@ from ubas_backend.agent_scraper.scraper_agent import (
 logger = logging.getLogger(__name__)
 
 type Scrape = Callable[[SearchRequest, Settings], Awaitable[CapturedOffers]]
+type CloseScrape = Callable[[], Awaitable[None]]
 
 
 @dataclass
@@ -32,10 +33,12 @@ class FlightSearchService:
         settings: Settings | None = None,
         cache: ResponseCache | None = None,
         scrape: Scrape = run_agent_scraper,
+        close_scrape: CloseScrape | None = None,
     ) -> None:
         self.settings = settings or Settings()
         self.cache = cache or ResponseCache(self.settings)
         self._scrape = scrape
+        self._close_scrape = close_scrape
         self._semaphore = asyncio.Semaphore(self.settings.max_concurrency)
         self._flights: dict[str, _Flight] = {}
 
@@ -81,4 +84,8 @@ class FlightSearchService:
 
     async def aclose(self) -> None:
         # Runtime stops workers (and their searches) before closing the provider.
-        await self.cache.aclose()
+        try:
+            await self.cache.aclose()
+        finally:
+            if self._close_scrape is not None:
+                await self._close_scrape()

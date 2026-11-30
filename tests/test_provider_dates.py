@@ -24,7 +24,7 @@ from ubas_backend.routing.offers import (
     build_queries,
 )
 from ubas_backend.routing.planner import RoutePlanner
-from ubas_backend.routing.schemas import FlightQuery, FlightSearchResult
+from ubas_backend.routing.schemas import FlightQuery, FlightSearchResult, RouteRequest
 
 
 def query(offset=0):
@@ -78,6 +78,25 @@ class ProviderDatesTests(unittest.IsolatedAsyncioTestCase):
                 actual, [START.date() + timedelta(days=i) for i in range(days)]
             )
             self.assertEqual(len(queries), len(set(queries)))
+
+    def test_airport_filters_apply_only_to_route_endpoints(self):
+        request = RouteRequest(
+            origin="AAA",
+            destination="ZZZ",
+            date_from=START.date(),
+            date_to=START.date(),
+            city_search=False,
+            origin_airports=("AAB",),
+            destination_airports=("ZZY",),
+        )
+        queries = tuple(build_queries(request, ("AAA", "ZZZ", "BBB"), PlannerConfig()))
+        by_pair = {(item.origin, item.destination): item for item in queries}
+        self.assertEqual(by_pair["AAA", "ZZZ"].origin_airports, ("AAB",))
+        self.assertEqual(by_pair["AAA", "ZZZ"].destination_airports, ("ZZY",))
+        self.assertEqual(by_pair["AAA", "BBB"].origin_airports, ("AAB",))
+        self.assertEqual(by_pair["AAA", "BBB"].destination_airports, ())
+        self.assertEqual(by_pair["BBB", "ZZZ"].origin_airports, ())
+        self.assertEqual(by_pair["BBB", "ZZZ"].destination_airports, ("ZZY",))
 
     async def test_exact_budget_completes_but_unsearched_day_does_not(self):
         for budget, complete in ((2, False), (3, True)):

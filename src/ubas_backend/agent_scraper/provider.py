@@ -7,16 +7,12 @@ from zoneinfo import ZoneInfo
 
 from ubas_backend.agent_scraper.airports import AirportDirectory, default_directory
 from ubas_backend.agent_scraper.config import Settings
-from ubas_backend.agent_scraper.http_transport import run_http_scraper
+from ubas_backend.agent_scraper.http_transport import HttpTransport
 from ubas_backend.agent_scraper.mapping import map_response
 from ubas_backend.agent_scraper.models import SearchRequest
 from ubas_backend.agent_scraper.nodes import NodeSearchService
 from ubas_backend.agent_scraper.ports import OfferService
-from ubas_backend.agent_scraper.scraper_agent import run_agent_scraper
-from ubas_backend.agent_scraper.service import (
-    FlightSearchService,
-    Scrape,
-)
+from ubas_backend.agent_scraper.service import FlightSearchService
 from ubas_backend.routing.ports import FlightProviderError
 from ubas_backend.routing.schemas import (
     Airport,
@@ -26,6 +22,17 @@ from ubas_backend.routing.schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _local_service(settings: Settings) -> FlightSearchService:
+    if settings.transport == "http":
+        transport = HttpTransport()
+        return FlightSearchService(
+            settings=settings,
+            scrape=transport.scrape,
+            close_scrape=transport.aclose,
+        )
+    return FlightSearchService(settings=settings)
 
 
 def _next_occurrence(day: date, today: date) -> date | None:
@@ -52,14 +59,11 @@ class AgentFlightProvider:
         if service is not None:
             self._service = service
         else:
-            scrape: Scrape = (
-                run_http_scraper if resolved.transport == "http" else run_agent_scraper
-            )
-            self._service = FlightSearchService(settings=resolved, scrape=scrape)
+            self._service = _local_service(resolved)
         self._airports = airports or default_directory()
 
     async def _search_airports(
-        self, request: SearchRequest, max_segments: int
+        self, request: SearchRequest, max_segments: int, *, city_search: bool
     ) -> FlightSearchResult:
         try:
             captured = await self._service.get_offers(request)
@@ -76,6 +80,7 @@ class AgentFlightProvider:
             request,
             airport_lookup=self._airports.airport_for_code,
             max_segments=max_segments,
+            city_search=city_search,
         )
 
     def _resolve(self, code: str) -> tuple[Airport, ...]:
@@ -139,7 +144,11 @@ class AgentFlightProvider:
         try:
             results = await asyncio.gather(
                 *(
-                    self._search_airports(request, query.max_segments)
+                    self._search_airports(
+                        request,
+                        query.max_segments,
+                        city_search=query.city_search,
+                    )
                     for request in pairs
                 ),
                 return_exceptions=True,
@@ -217,7 +226,7 @@ def create_flight_provider() -> AgentFlightProvider:
     service: OfferService
     if settings.transport == "http":
         # Pure-HTTP transport is in-process; browser nodes are not involved.
-        service = FlightSearchService(settings=settings, scrape=run_http_scraper)
+        service = _local_service(settings)
     else:
         service = (
             NodeSearchService(settings)

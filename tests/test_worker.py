@@ -125,6 +125,18 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.repo.fail.call_args.args[2].code, "search_incomplete")
         self.assertIsNone(self.repo.fail.call_args.args[-1])
 
+    async def test_partial_search_with_routes_is_not_published(self) -> None:
+        self.planner.plan.return_value = empty_result().model_copy(
+            update={
+                "routes": (object(),),
+                "complete": False,
+                "warnings": ("incomplete_provider",),
+            }
+        )
+        await self.worker._execute(claimed_query())
+        self.repo.complete.assert_not_called()
+        self.assertEqual(self.repo.fail.call_args.args[2].code, "search_incomplete")
+
     async def test_shutdown_cancels_work_before_releasing(self) -> None:
         started = asyncio.Event()
         cancelled = asyncio.Event()

@@ -14,7 +14,9 @@ import asyncio
 import logging
 import random
 import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from typing import Any
 from urllib.parse import urlencode
 
 import httpx
@@ -26,6 +28,7 @@ from ubas_backend.agent_scraper.scraper_agent import (
     TransientScrapeError,
     run_agent_scraper,
 )
+from ubas_backend.routing.ports import FlightProviderError
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +41,8 @@ _UA = (
 )
 # The site allows up to 6h; refresh earlier to stay away from expiry edges.
 _SESSION_TTL_SECONDS = 3600.0
+
+type Scrape = Callable[[SearchRequest, Settings], Awaitable[CapturedOffers]]
 
 
 def _human_delay() -> float:
@@ -55,11 +60,16 @@ def _referer(request: SearchRequest) -> str:
 class HttpTransport:
     """Shared HTTP session: one login, many searches, re-login on 403."""
 
-    def __init__(self) -> None:
-        self._client = httpx.AsyncClient(
-            headers={"accept": "application/json", "user-agent": _UA},
-            timeout=30,
+    def __init__(
+        self,
+        *,
+        client: httpx.AsyncClient | None = None,
+        fallback: Scrape = run_agent_scraper,
+    ) -> None:
+        self._client = client or httpx.AsyncClient(
+            headers={"accept": "application/json", "user-agent": _UA}, timeout=30
         )
+        self._fallback = fallback
         self._auth_key: str | None = None
         self._logged_in_at: float = 0.0
         self._login_lock = asyncio.Lock()
@@ -78,7 +88,13 @@ class HttpTransport:
             )
             if login.status_code != 200:
                 raise TransientScrapeError("agent_search_failed") from None
-            self._auth_key = login.json().get("etm_auth_key", "")
+            payload: Any = login.json()
+            if not isinstance(payload, dict):
+                raise FlightProviderError("agent_invalid_login")
+            auth_key = payload.get("etm_auth_key")
+            if not isinstance(auth_key, str) or not auth_key:
+                raise FlightProviderError("agent_invalid_login")
+            self._auth_key = auth_key
             self._logged_in_at = time.monotonic()
 
     async def _refresh_session(self, referer: str) -> None:
@@ -86,7 +102,7 @@ class HttpTransport:
             self._auth_key = None
         await self._ensure_session(referer)
 
-    async def scrape(
+    async def _scrape_http(
         self, request: SearchRequest, settings: Settings
     ) -> CapturedOffers:
         started = time.monotonic()
@@ -122,13 +138,14 @@ class HttpTransport:
             },
             headers={**api_headers, "content-type": "application/json"},
         )
-        if search.status_code == 403:
-            # Session died mid-flight; refresh once and let the retry loop
-            # resubmit with the fresh key.
-            await self._refresh_session(referer)
         if search.status_code != 200:
             raise TransientScrapeError("agent_search_failed") from None
-        request_id = search.json()["request_id"]
+        search_payload: Any = search.json()
+        if not isinstance(search_payload, dict):
+            raise FlightProviderError("agent_invalid_search_response")
+        request_id = search_payload.get("request_id")
+        if not isinstance(request_id, str) or not request_id:
+            raise FlightProviderError("agent_invalid_search_response")
 
         base_query = {
             "request_id": request_id,
@@ -151,7 +168,9 @@ class HttpTransport:
             )
             if offers.status_code != 200:
                 raise TransientScrapeError("agent_search_failed") from None
-            data = offers.json()
+            data: Any = offers.json()
+            if not isinstance(data, dict):
+                raise FlightProviderError("agent_invalid_response")
             page_url = f"{BASE}/api/air/offers?{urlencode(query)}"
             # Same page-merge contract as the browser transport; True on Ready.
             if accumulator.add(page_url, data):
@@ -160,46 +179,39 @@ class HttpTransport:
             await asyncio.sleep(_human_delay())
         return CapturedOffers(fetched_at=datetime.now(UTC), data=accumulator.data)
 
+    async def scrape(
+        self, request: SearchRequest, settings: Settings
+    ) -> CapturedOffers:
+        """Try the HTTP API, then use the browser for transport/schema failures."""
+        last_error: Exception | None = None
+        for attempt in range(_HTTP_ATTEMPTS):
+            try:
+                return await self._scrape_http(request, settings)
+            except (
+                FlightProviderError,
+                httpx.HTTPError,
+                ValueError,
+                KeyError,
+            ) as error:
+                last_error = error
+                if attempt + 1 < _HTTP_ATTEMPTS:
+                    try:
+                        await self._refresh_session(_referer(request))
+                    except (
+                        FlightProviderError,
+                        httpx.HTTPError,
+                        ValueError,
+                        KeyError,
+                    ) as refresh_error:
+                        last_error = refresh_error
+        logger.warning(
+            "agent_http_fallback origin=%s destination=%s date=%s kind=%s",
+            request.origin,
+            request.destination,
+            request.depart_date,
+            type(last_error).__name__ if last_error is not None else "unknown",
+        )
+        return await self._fallback(request, settings)
+
     async def aclose(self) -> None:
         await self._client.aclose()
-
-
-_transport: HttpTransport | None = None
-
-
-def _get_transport() -> HttpTransport:
-    global _transport
-    if _transport is None:
-        _transport = HttpTransport()
-    return _transport
-
-
-async def run_http_scraper(
-    request: SearchRequest, settings: Settings
-) -> CapturedOffers:
-    transport = _get_transport()
-    last_error: TransientScrapeError | None = None
-    for _ in range(_HTTP_ATTEMPTS):
-        try:
-            return await transport.scrape(request, settings)
-        except TransientScrapeError as error:
-            last_error = error
-            await transport._refresh_session(_referer(request))
-    logger.warning(
-        "agent_http_fallback origin=%s destination=%s date=%s error=%s",
-        request.origin,
-        request.destination,
-        request.depart_date,
-        last_error and last_error.args[0],
-    )
-    # A site-side change (captcha, schema, WAF) must not take searches offline;
-    # degrade to the browser transport.
-    try:
-        return await run_agent_scraper(request, settings)
-    finally:
-        if last_error is not None:
-            logger.warning(
-                "agent_http_fallback_used origin=%s destination=%s",
-                request.origin,
-                request.destination,
-            )

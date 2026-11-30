@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
 
@@ -20,6 +21,7 @@ from ubas_backend.agent_scraper.airports import airport_for_code, airports_for_c
 from ubas_backend.agent_scraper.cache import ResponseCache
 from ubas_backend.agent_scraper.catalog import create_example
 from ubas_backend.agent_scraper.config import Settings
+from ubas_backend.agent_scraper.http_transport import HttpTransport
 from ubas_backend.agent_scraper.mapping import map_response
 from ubas_backend.agent_scraper.models import CapturedOffers, SearchRequest
 from ubas_backend.agent_scraper.provider import AgentFlightProvider, _next_occurrence
@@ -105,6 +107,22 @@ def raw_ticket(value):
 
 
 class MappingTests(unittest.TestCase):
+    def test_city_search_accepts_airports_from_multi_airport_city(self):
+        value = one_ticket()
+        first, second = raw_ticket(value)["flights_info"]
+        first.update(departure_airport="SVO", arrival_airport="IST")
+        second.update(
+            departure_airport="IST",
+            arrival_airport="NRT",
+            arrival_local_time="20:00",
+        )
+        result = map_response(
+            value, request(origin="MOW", destination="TYO"), city_search=True
+        )
+        self.assertTrue(result.complete, result.warnings)
+        self.assertEqual(len(result.offers), 1)
+        self.assertEqual(result.offers[0].segments[0].origin.code, "SVO")
+
     def test_city_alternatives_are_partitioned_by_airport_not_duplicated(self):
         value = one_ticket()
         flights = raw_ticket(value)["flights_info"]
@@ -308,6 +326,16 @@ class PaginationTests(unittest.TestCase):
 
 
 class ServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_closes_scraper_transport(self):
+        close_scrape = AsyncMock()
+        service = FlightSearchService(
+            settings=Settings(redis_url=None),
+            scrape=AsyncMock(return_value=empty()),
+            close_scrape=close_scrape,
+        )
+        await service.aclose()
+        close_scrape.assert_awaited_once()
+
     async def test_transient_retry_is_bounded_and_only_success_is_cached(self):
         scrape = AsyncMock(side_effect=[TransientScrapeError("timeout"), empty()])
         service = FlightSearchService(settings=Settings(redis_url=None), scrape=scrape)
@@ -514,6 +542,72 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             await cache.aclose()
 
 
+class HttpTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_complete_response_uses_http_without_browser(self):
+        def handle(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/api/login/"):
+                return httpx.Response(200, json={"etm_auth_key": "test-key"})
+            if request.url.path == "/api/air/search":
+                return httpx.Response(200, json={"request_id": "request-1"})
+            return httpx.Response(
+                200,
+                json={
+                    "request_id": "request-1",
+                    "status": "Ready",
+                    "currency": "RUB",
+                    "offers": [],
+                    "ow_offers": [],
+                },
+            )
+
+        fallback = AsyncMock(return_value=empty())
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+        transport = HttpTransport(client=client, fallback=fallback)
+        try:
+            result = await transport.scrape(request(), Settings(timeout_seconds=1))
+        finally:
+            await transport.aclose()
+        self.assertEqual(result.data["status"], "Ready")
+        fallback.assert_not_awaited()
+        self.assertTrue(client.is_closed)
+
+    async def test_network_failure_reaches_browser_fallback(self):
+        def fail(request: httpx.Request) -> httpx.Response:
+            raise httpx.ReadTimeout("source timeout", request=request)
+
+        expected = empty()
+        fallback = AsyncMock(return_value=expected)
+        client = httpx.AsyncClient(transport=httpx.MockTransport(fail))
+        transport = HttpTransport(client=client, fallback=fallback)
+        try:
+            with self.assertLogs(
+                "ubas_backend.agent_scraper.http_transport", level="WARNING"
+            ):
+                result = await transport.scrape(request(), Settings(timeout_seconds=1))
+        finally:
+            await transport.aclose()
+        self.assertIs(result, expected)
+        fallback.assert_awaited_once()
+
+    async def test_invalid_json_reaches_browser_fallback(self):
+        def handle(request: httpx.Request) -> httpx.Response:
+            if request.url.path.startswith("/api/login/"):
+                return httpx.Response(200, json={"etm_auth_key": "test-key"})
+            return httpx.Response(200, content=b"not-json")
+
+        fallback = AsyncMock(return_value=empty())
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+        transport = HttpTransport(client=client, fallback=fallback)
+        try:
+            with self.assertLogs(
+                "ubas_backend.agent_scraper.http_transport", level="WARNING"
+            ):
+                await transport.scrape(request(), Settings(timeout_seconds=1))
+        finally:
+            await transport.aclose()
+        fallback.assert_awaited_once()
+
+
 class ProviderTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         clock = patch("ubas_backend.agent_scraper.provider.datetime")
@@ -553,6 +647,22 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0].args[0].origin, "MOW")
         self.assertEqual(calls[0].args[0].destination, "AYT")
+
+        value = one_ticket()
+        first, second = raw_ticket(value)["flights_info"]
+        first.update(departure_airport="SVO", arrival_airport="IST")
+        second.update(
+            departure_airport="IST",
+            arrival_airport="NRT",
+            arrival_local_time="20:00",
+        )
+        service = SimpleNamespace(get_offers=AsyncMock(return_value=value))
+        result = await AgentFlightProvider(service).search(
+            query(origin="MOW", destination="TYO")
+        )
+        self.assertTrue(result.complete, result.warnings)
+        self.assertEqual(len(result.offers), 1)
+        self.assertEqual(result.offers[0].segments[0].origin.code, "SVO")
 
         async def search(req):
             raise FlightProviderError("offline")
