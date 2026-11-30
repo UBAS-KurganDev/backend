@@ -28,6 +28,8 @@ services:
   postgres:
     image: postgres:18-bookworm
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
     environment: *database-environment
     volumes:
       - postgres_data:/var/lib/postgresql
@@ -76,6 +78,7 @@ services:
       <<: *application-environment
       UBAS_FLIGHT_PROVIDER_FACTORY: ${UBAS_FLIGHT_PROVIDER_FACTORY:-}
       UBAS_AGENT_HEADLESS: ${UBAS_AGENT_HEADLESS:-true}
+      UBAS_AGENT_TRANSPORT: ${UBAS_AGENT_TRANSPORT:-browser}
       UBAS_AGENT_TOPOLOGY_SNAPSHOT_PATH: ${UBAS_AGENT_TOPOLOGY_SNAPSHOT_PATH:-}
       UBAS_AGENT_REDIS_URL: ${UBAS_AGENT_REDIS_URL:-}
       UBAS_AGENT_CACHE_TTL_SECONDS: ${UBAS_AGENT_CACHE_TTL_SECONDS:-1800}

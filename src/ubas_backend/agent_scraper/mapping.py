@@ -135,6 +135,7 @@ def _ticket(
     occurrence: str,
     lookup: AirportLookup,
     max_segments: int,
+    city_search: bool,
 ) -> TicketOffer | None:
     if raw.get("dir_number") != 1:
         raise MappingFailure("unsupported_direction")
@@ -161,17 +162,21 @@ def _ticket(
     ):
         raise MappingFailure("passengers_mismatch")
     segments = tuple(_segment(flight, lookup) for flight in flights)
-    expected_origin = _airport(request.origin, lookup)
-    expected_destination = _airport(request.destination, lookup)
+    if city_search:
+        expected_origin_city = request.origin
+        expected_destination_city = request.destination
+    else:
+        expected_origin_city = _airport(request.origin, lookup).city_code
+        expected_destination_city = _airport(request.destination, lookup).city_code
     if (
-        segments[0].origin.city_code != expected_origin.city_code
-        or segments[-1].destination.city_code != expected_destination.city_code
+        segments[0].origin.city_code != expected_origin_city
+        or segments[-1].destination.city_code != expected_destination_city
         or segments[0].departure_at.date() != request.depart_date
     ):
         raise MappingFailure("query_mismatch")
     # Source expands airport searches to the whole city. Partition by requested
     # airports: the provider queries each airport pair, preserving genuine duplicates.
-    if (
+    if not city_search and (
         segments[0].origin.code != request.origin
         or segments[-1].destination.code != request.destination
     ):
@@ -201,6 +206,7 @@ def map_response(
     *,
     airport_lookup: AirportLookup = airport_for_code,
     max_segments: int = 4,
+    city_search: bool = False,
 ) -> FlightSearchResult:
     data = captured.data
     if data.get("status") != "Ready":
@@ -224,6 +230,7 @@ def map_response(
                                 f"{section}:{group_index}:{index}:{number}",
                                 airport_lookup,
                                 max_segments,
+                                city_search,
                             )
                             if ticket is not None:
                                 offers.append(ticket)
