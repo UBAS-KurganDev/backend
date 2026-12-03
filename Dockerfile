@@ -8,13 +8,14 @@ ENV UV_PYTHON_DOWNLOADS=0 \
     UV_LINK_MODE=copy
 
 WORKDIR /build
-COPY pyproject.toml uv.lock README.md ./
+COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 
 FROM dependency-builder AS application-builder
 
+COPY README.md ./
 COPY src ./src
-RUN uv sync --locked --no-dev --no-editable
+RUN uv build --wheel --no-sources --out-dir /wheels
 
 FROM python:3.14-slim-bookworm AS browser-runtime
 
@@ -29,12 +30,21 @@ RUN groupadd --gid 10001 ubas \
 
 WORKDIR /app
 COPY --from=dependency-builder /opt/venv /opt/venv
-RUN python -m playwright install --with-deps chromium \
+ARG UBAS_AGENT_HEADLESS=true
+RUN case "$UBAS_AGENT_HEADLESS" in \
+        true) set -- --only-shell ;; \
+        false) set -- ;; \
+        *) exit 2 ;; \
+    esac \
+    && python -m playwright install --with-deps "$@" chromium \
+    && rm -rf /var/lib/apt/lists/* \
     && chmod -R a+rX /opt/playwright
 
 FROM browser-runtime AS runtime
 
-COPY --from=application-builder /opt/venv /opt/venv
+COPY --from=application-builder /wheels/ /tmp/wheels/
+RUN /usr/local/bin/python -m pip --python /opt/venv install --no-deps --no-index /tmp/wheels/*.whl \
+    && rm -rf /tmp/wheels
 COPY docker/entrypoint.py /app/docker-entrypoint.py
 COPY compose.yaml /opt/ubas-deployment/compose.yaml
 COPY config/planner.json /opt/ubas-deployment/planner.json

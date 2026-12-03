@@ -21,7 +21,10 @@ uv run --locked playwright install chromium
 
 На Linux нужны системные зависимости Chromium:
 `uv run --locked playwright install --with-deps chromium`.
-Dockerfile устанавливает Chromium и зависимости при сборке, браузер работает от
+Production-образ содержит Chromium Headless Shell для браузерного fallback.
+Для оконного режима задайте `UBAS_AGENT_HEADLESS=false` в .env и пересоберите
+локальный образ через `docker compose --profile worker build worker`:
+Compose передаст значение при сборке и установке полного Chromium. Браузер работает от
 пользователя ubas. Профили создаются Playwright временно; пакет доступен только
 для чтения, каталоги внутри site-packages не создаются.
 

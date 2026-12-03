@@ -8,6 +8,8 @@ x-database-environment: &database-environment
 x-application: &application
   build:
     context: .
+    args:
+      UBAS_AGENT_HEADLESS: ${UBAS_AGENT_HEADLESS:-true}
   image: ${UBAS_IMAGE:-ubas-backend:local}
   init: true
   restart: unless-stopped
