@@ -30,7 +30,7 @@ jobs:
     if: github.ref == 'refs/heads/master'
     environment: production
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 135
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,26 +91,14 @@ jobs:
           echo "::add-mask::${iam_token}"
           printf 'iam_token=%s\n' "${iam_token}" >>"${GITHUB_OUTPUT}"
 
-      - name: Build and push images
+      - name: Build image
         timeout-minutes: 35
         shell: bash
-        env:
-          IAM_TOKEN: ${{ steps.yc_auth.outputs.iam_token }}
         run: |
           set -euo pipefail
-          immutable_image="${YC_REGISTRY}/${YC_REGISTRY_ID}/ubas-backend:${GITHUB_SHA}"
-          master_image="${YC_REGISTRY}/${YC_REGISTRY_ID}/ubas-backend:master"
+          image="${YC_REGISTRY}/${YC_REGISTRY_ID}/ubas-backend"
           builder="ubas-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          cleanup() {
-            docker buildx rm "${builder}" >/dev/null 2>&1 || true
-            docker logout "${YC_REGISTRY}" >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-
-          printf '%s' "${IAM_TOKEN}" | docker login \
-            --username iam \
-            --password-stdin \
-            "${YC_REGISTRY}"
+          trap 'docker buildx rm "${builder}" >/dev/null 2>&1 || true' EXIT
           docker buildx create \
             --name "${builder}" \
             --driver docker-container \
@@ -123,10 +111,30 @@ jobs:
             --cache-to type=gha,mode=min,scope=ubas-backend,ignore-error=true \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --tag "${immutable_image}" \
-            --tag "${master_image}" \
-            --push \
+            --tag "${image}:${GITHUB_SHA}" \
+            --tag "${image}:master" \
+            --load \
             .
+
+      - name: Log in to Yandex Container Registry
+        shell: bash
+        env:
+          IAM_TOKEN: ${{ steps.yc_auth.outputs.iam_token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${IAM_TOKEN}" | docker login --username iam --password-stdin "${YC_REGISTRY}"
+
+      - name: Push commit image
+        timeout-minutes: 32
+        run: bash scripts/push-image.sh "${YC_REGISTRY}/${YC_REGISTRY_ID}/ubas-backend:${GITHUB_SHA}"
+
+      - name: Publish master tag
+        timeout-minutes: 32
+        run: bash scripts/push-image.sh "${YC_REGISTRY}/${YC_REGISTRY_ID}/ubas-backend:master"
+
+      - name: Log out of Yandex Container Registry
+        if: always()
+        run: docker logout "${YC_REGISTRY}"
 
       - name: Wait for VM deployment
         shell: bash
