@@ -30,7 +30,7 @@ jobs:
     if: github.ref == 'refs/heads/master'
     environment: production
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,7 +92,7 @@ jobs:
           printf 'iam_token=%s\n' "${iam_token}" >>"${GITHUB_OUTPUT}"
 
       - name: Build and push images
-        timeout-minutes: 20
+        timeout-minutes: 35
         shell: bash
         env:
           IAM_TOKEN: ${{ steps.yc_auth.outputs.iam_token }}
@@ -120,7 +120,7 @@ jobs:
             --pull \
             --progress plain \
             --cache-from type=gha,scope=ubas-backend \
-            --cache-to type=gha,mode=max,scope=ubas-backend,ignore-error=true \
+            --cache-to type=gha,mode=min,scope=ubas-backend,ignore-error=true \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --tag "${immutable_image}" \

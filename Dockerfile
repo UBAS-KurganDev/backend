@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM python:3.14-slim-bookworm AS builder
+FROM python:3.14-slim-bookworm AS dependency-builder
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.3 /uv /usr/local/bin/uv
 
@@ -11,10 +11,12 @@ WORKDIR /build
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --locked --no-dev --no-install-project
 
+FROM dependency-builder AS application-builder
+
 COPY src ./src
 RUN uv sync --locked --no-dev --no-editable
 
-FROM python:3.14-slim-bookworm AS runtime
+FROM python:3.14-slim-bookworm AS browser-runtime
 
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
@@ -26,9 +28,13 @@ RUN groupadd --gid 10001 ubas \
         --shell /usr/sbin/nologin ubas
 
 WORKDIR /app
-COPY --from=builder /opt/venv /opt/venv
+COPY --from=dependency-builder /opt/venv /opt/venv
 RUN python -m playwright install --with-deps chromium \
     && chmod -R a+rX /opt/playwright
+
+FROM browser-runtime AS runtime
+
+COPY --from=application-builder /opt/venv /opt/venv
 COPY docker/entrypoint.py /app/docker-entrypoint.py
 COPY compose.yaml /opt/ubas-deployment/compose.yaml
 COPY config/planner.json /opt/ubas-deployment/planner.json
