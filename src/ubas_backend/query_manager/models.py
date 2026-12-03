@@ -76,6 +76,7 @@ class RouteQueryRow(QueryBase):
     lease_token: Mapped[UUID | None]
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     result_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    progress_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     failure_code: Mapped[str | None] = mapped_column(Text)
     failure_message: Mapped[str | None] = mapped_column(Text)
     failure_retryable: Mapped[bool] = mapped_column(

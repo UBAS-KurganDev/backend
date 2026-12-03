@@ -26,9 +26,12 @@ logger = logging.getLogger(__name__)
 
 def _local_service(settings: Settings) -> FlightSearchService:
     if settings.transport == "http":
-        transport = HttpTransport()
+        transport = HttpTransport(fallback_max_concurrency=settings.max_concurrency)
+        http_settings = settings.model_copy(
+            update={"max_concurrency": settings.http_max_concurrency}
+        )
         return FlightSearchService(
-            settings=settings,
+            settings=http_settings,
             scrape=transport.scrape,
             close_scrape=transport.aclose,
         )

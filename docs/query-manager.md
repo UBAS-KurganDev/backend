@@ -97,8 +97,27 @@ schema_version=2 содержит stopovers[], компоненты стоимо
 | Ручка | Ответ |
 | --- | --- |
 | `POST /api/v1/queries` | 202: `query_id`, `status`, `reused`; заголовок `Location` |
-| `GET /api/v1/queries/{id}` | 200: статус, попытка, даты, `result_available`, `failure` |
+| `GET /api/v1/queries/{id}` | 200: статус, попытка, даты, `result_available`, `failure`, `progress` |
 | `GET /api/v1/queries/{id}/result` | 200: `{query_id, result: PlanResult}` |
+
+Во время `running` поле `progress` обновляется примерно раз в пять секунд:
+
+```json
+{
+  "phase": "tickets",
+  "queries_planned": 425,
+  "queries_started": 96,
+  "queries_finished": 88,
+  "queries_active": 8,
+  "queries_failed": 1,
+  "offers_received": 734
+}
+```
+
+До первого snapshot поле равно `null`. Запись требует актуальной lease и не
+продлевает её; после повторного захвата старый worker не может обновить счётчики.
+Прогресс предназначен для индикации работы, а не для расчёта точного времени:
+отдельные запросы к источнику имеют разную длительность.
 
 Дополнительные ответы:
 

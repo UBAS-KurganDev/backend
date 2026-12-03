@@ -18,8 +18,10 @@ class Settings(BaseSettings):
     transport: Literal["browser", "http"] = "browser"
     # Operational cache retention, not a promise that a fare is still available.
     cache_ttl_seconds: int = Field(default=1800, ge=1, le=172800)
-    cache_max_entries: int = Field(default=128, ge=1, le=10000)
+    cache_max_entries: int = Field(default=1024, ge=1, le=10000)
+    # Browser work is CPU/RAM heavy; HTTP searches may safely use a wider pool.
     max_concurrency: int = Field(default=2, ge=1, le=16)
+    http_max_concurrency: int = Field(default=8, ge=1, le=32)
     # Three shorter attempts fit into the planner's per-city query budget.
     timeout_seconds: float = Field(default=30, gt=0, le=180)
     max_attempts: int = Field(default=3, ge=1, le=3)

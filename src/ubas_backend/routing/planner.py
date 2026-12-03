@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from ubas_backend.routing.candidates import CandidateBuilder
 from ubas_backend.routing.config import PlannerConfig
 from ubas_backend.routing.costs import CatalogVisaCosts, CostCalculator
-from ubas_backend.routing.diagnostics import SearchDiagnostics
+from ubas_backend.routing.diagnostics import ProgressSink, SearchDiagnostics
 from ubas_backend.routing.hubs import discover_cities, select_cities
 from ubas_backend.routing.offers import TicketSearch, build_queries
 from ubas_backend.routing.policy import InvalidRouteRequest, RequestPolicy
@@ -78,6 +78,7 @@ class RoutePlanner:
         request: RouteRequest,
         *,
         now: datetime | None = None,
+        progress: ProgressSink | None = None,
     ) -> PlanResult:
         current = now or datetime.now(UTC)
         if current.tzinfo is None or current.utcoffset() is None:
@@ -85,7 +86,7 @@ class RoutePlanner:
         current = current.astimezone(UTC)
         self.policy.validate(request, now=current)
         diagnostics = SearchDiagnostics()
-        reporter = asyncio.create_task(diagnostics.report_progress())
+        reporter = asyncio.create_task(diagnostics.report_progress(progress))
         outcome = "failed"
         diagnostics.log("started")
         try:
@@ -104,6 +105,7 @@ class RoutePlanner:
             reporter.cancel()
             await asyncio.gather(reporter, return_exceptions=True)
             diagnostics.log(outcome)
+            await diagnostics.publish(progress)
 
     async def _plan(
         self,

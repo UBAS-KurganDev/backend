@@ -65,11 +65,13 @@ class HttpTransport:
         *,
         client: httpx.AsyncClient | None = None,
         fallback: Scrape = run_agent_scraper,
+        fallback_max_concurrency: int = 2,
     ) -> None:
         self._client = client or httpx.AsyncClient(
             headers={"accept": "application/json", "user-agent": _UA}, timeout=30
         )
         self._fallback = fallback
+        self._fallback_semaphore = asyncio.Semaphore(fallback_max_concurrency)
         self._auth_key: str | None = None
         self._logged_in_at: float = 0.0
         self._login_lock = asyncio.Lock()
@@ -211,7 +213,11 @@ class HttpTransport:
             request.depart_date,
             type(last_error).__name__ if last_error is not None else "unknown",
         )
-        return await self._fallback(request, settings)
+        # A site/API regression may move every HTTP search to Playwright at once.
+        # Keep that failure mode within the small browser budget even when the
+        # normal HTTP pool is intentionally much wider.
+        async with self._fallback_semaphore:
+            return await self._fallback(request, settings)
 
     async def aclose(self) -> None:
         await self._client.aclose()

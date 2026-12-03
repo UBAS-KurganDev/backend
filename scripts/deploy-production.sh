@@ -47,7 +47,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
-printf 'UBAS_IMAGE=%s\n' "${IMAGE}" >"${next_env}"
+cat >"${next_env}" <<EOF
+UBAS_IMAGE=${IMAGE}
+UBAS_AGENT_TRANSPORT=http
+UBAS_AGENT_MAX_CONCURRENCY=2
+UBAS_AGENT_HTTP_MAX_CONCURRENCY=8
+UBAS_AGENT_CACHE_MAX_ENTRIES=1024
+EOF
 docker compose \
   --file "${RELEASE_DIR}/compose.yaml" \
   --env-file .env \

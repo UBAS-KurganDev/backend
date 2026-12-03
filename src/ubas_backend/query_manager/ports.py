@@ -8,6 +8,7 @@ from uuid import UUID
 from ubas_backend.query_manager.schemas import (
     GetQueryResponse,
     QueryFailure,
+    QueryProgress,
     QueryResult,
     SubmitQueryRequest,
     SubmitQueryResponse,
@@ -61,5 +62,9 @@ class QueryRepository(Protocol):
     ) -> bool: ...
 
     async def extend_lease(self, query_id: UUID, lease_token: UUID) -> bool: ...
+
+    async def update_progress(
+        self, query_id: UUID, lease_token: UUID, progress: QueryProgress
+    ) -> bool: ...
 
     async def release(self, query_id: UUID, lease_token: UUID) -> bool: ...

@@ -34,7 +34,7 @@ Unit-файлы и конфигурация Nginx находятся в [deploym
 Постоянные файлы находятся в `/opt/ubas`:
 
 - `.env` — runtime-настройки и пароль PostgreSQL; workflow его не перезаписывает;
-- `.deploy.env` — только `UBAS_IMAGE` текущего релиза;
+- `.deploy.env` — `UBAS_IMAGE` и несекретные release-настройки производительности;
 - `current-release` — SHA успешно запущенного релиза, доступный как `/__version`;
 - `var/topology-catalog.sqlite3` и topology snapshot — данные планировщика;
 - `config/planner.json` — версия из `master`;
@@ -42,6 +42,9 @@ Unit-файлы и конфигурация Nginx находятся в [deploym
 
 Каталог и PostgreSQL volume не входят в образ и не удаляются при деплое. Compose
 публикует API только на `127.0.0.1:8000`; внешний порт 80 обслуживает Nginx.
+Production release фиксирует HTTP-пул в восемь запросов, Playwright fallback в
+два браузера и memory cache в 1024 ответа. Эти значения обновляются вместе с
+кодом и имеют приоритет над устаревшими значениями постоянного `.env`.
 
 ## Порядок обновления
 

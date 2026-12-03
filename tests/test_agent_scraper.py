@@ -607,6 +607,52 @@ class HttpTransportTests(unittest.IsolatedAsyncioTestCase):
             await transport.aclose()
         fallback.assert_awaited_once()
 
+    async def test_browser_fallback_has_a_separate_small_concurrency_budget(self):
+        active = 0
+        maximum = 0
+        two_started = asyncio.Event()
+        release = asyncio.Event()
+
+        def fail(request: httpx.Request) -> httpx.Response:
+            raise httpx.ReadTimeout("source timeout", request=request)
+
+        async def fallback(_request, _settings):
+            nonlocal active, maximum
+            active += 1
+            maximum = max(maximum, active)
+            if active == 2:
+                two_started.set()
+            try:
+                await release.wait()
+                return empty()
+            finally:
+                active -= 1
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(fail))
+        transport = HttpTransport(
+            client=client, fallback=fallback, fallback_max_concurrency=2
+        )
+        tasks = [
+            asyncio.create_task(
+                transport.scrape(request(), Settings(timeout_seconds=1))
+            )
+            for _ in range(4)
+        ]
+        try:
+            with self.assertLogs(
+                "ubas_backend.agent_scraper.http_transport", level="WARNING"
+            ):
+                await asyncio.wait_for(two_started.wait(), 1)
+                await asyncio.sleep(0)
+                self.assertEqual(active, 2)
+                release.set()
+                await asyncio.gather(*tasks)
+        finally:
+            release.set()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await transport.aclose()
+        self.assertEqual(maximum, 2)
+
 
 class ProviderTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

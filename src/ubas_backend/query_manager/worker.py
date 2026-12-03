@@ -7,8 +7,8 @@ from datetime import timedelta
 from typing import Protocol
 
 from ubas_backend.query_manager.ports import ClaimedQuery, QueryRepository
-from ubas_backend.query_manager.schemas import QueryFailure, QueryResult
-from ubas_backend.routing.diagnostics import query_context
+from ubas_backend.query_manager.schemas import QueryFailure, QueryProgress, QueryResult
+from ubas_backend.routing.diagnostics import ProgressSink, SearchProgress, query_context
 from ubas_backend.routing.planner import IncompleteSearchError
 from ubas_backend.routing.policy import InvalidRouteRequest
 from ubas_backend.routing.schemas import PlanResult, RouteRequest
@@ -17,7 +17,9 @@ logger = logging.getLogger(__name__)
 
 
 class Planner(Protocol):
-    async def plan(self, request: RouteRequest) -> PlanResult: ...
+    async def plan(
+        self, request: RouteRequest, *, progress: ProgressSink | None = None
+    ) -> PlanResult: ...
 
 
 class LeaseLostError(Exception):
@@ -128,11 +130,28 @@ class QueryWorker:
             await asyncio.gather(work, heartbeat, return_exceptions=True)
 
     async def _process(self, claimed: ClaimedQuery) -> None:
+        async def persist_progress(snapshot: SearchProgress) -> None:
+            await self._repository.update_progress(
+                claimed.query_id,
+                claimed.lease_token,
+                QueryProgress(
+                    phase=snapshot.phase,
+                    queries_planned=snapshot.queries_planned,
+                    queries_started=snapshot.queries_started,
+                    queries_finished=snapshot.queries_finished,
+                    queries_active=snapshot.queries_active,
+                    queries_failed=snapshot.queries_failed,
+                    offers_received=snapshot.offers_received,
+                ),
+            )
+
         try:
             async with asyncio.timeout(self._execution_timeout):
                 token = query_context.set(str(claimed.query_id))
                 try:
-                    result = await self._planner.plan(claimed.request)
+                    result = await self._planner.plan(
+                        claimed.request, progress=persist_progress
+                    )
                 finally:
                     query_context.reset(token)
                 if not result.complete:
