@@ -24,6 +24,11 @@ GitHub добавляет в него стабильные числовые ID �
 Job дополнительно проверяет, что ref равен `refs/heads/master`. GitHub secrets для
 deployment не нужны.
 
+BuildKit сохраняет слои образа в GitHub Actions cache и отправляет immutable SHA
+и `master` одной операцией. Зависшая сборка завершается через 20 минут, а новый
+production-run отменяет предыдущий. IAM-токен и runtime-секреты в cache не
+попадают.
+
 VM раз в минуту проверяет тег `master` системным timer. Pull выполняется от имени
 прикреплённого `ubas-vm` через metadata service. После pull используется digest,
 поэтому во время запуска mutable-тег уже не участвует.
