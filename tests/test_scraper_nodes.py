@@ -111,6 +111,27 @@ class NodeAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(CapturedOffers.model_validate(response.json()).fetched_at, NOW)
         self.assertEqual(service.calls, [request()])
 
+    async def test_health_reports_deployed_revision(self):
+        class Service:
+            async def get_offers(self, body: SearchRequest) -> CapturedOffers:
+                return captured()
+
+            async def aclose(self) -> None:
+                pass
+
+        app = create_node_app(
+            node_settings(node_revision="0123456789abcdef"), Service()
+        )
+        async with (
+            app.router.lifespan_context(app),
+            await self.client(app) as client,
+        ):
+            health = await client.get("/healthz")
+        self.assertEqual(
+            health.json(),
+            {"status": "ok", "revision": "0123456789abcdef"},
+        )
+
     async def test_source_errors_have_stable_statuses(self):
         class Service:
             def __init__(self, error: Exception) -> None:

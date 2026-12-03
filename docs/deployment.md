@@ -71,16 +71,12 @@ Environment `production` используется для формировани�
 
 ## Дополнительные скрапер-ноды
 
-Production VM выше обслуживает API и worker. Для ускорения билетного поиска
-можно отдельно поднять N скрапер-нод в том же облаке:
+Production VM обслуживает API и worker. Скрапер-ноды скачивают тот же образ
+`ubas-backend:master` по таймеру через аккаунт VM с доступом на pull. Ручной
+workflow **Manage production scraper nodes** создаёт и масштабирует VM в
+подготовленной приватной подсети. Для Terraform он использует отдельный
+OIDC-аккаунт и временные ключи Object Storage.
 
-```shell
-./deployment/terraform/scraper-node/apply.sh
-```
-
-Terraform создаёт изолированные VPC, subnet, service account и VM, запускает
-контейнер `ubas-scraper-node` и печатает `UBAS_AGENT_NODE_*` для worker.
-Модуль не изменяет `ubas-backend`, его сеть, диск или PostgreSQL. Ограничения и
-порядок обновления описаны в
-[deployment/terraform/scraper-node](../deployment/terraform/scraper-node/README.md)
-и [scraper-nodes.md](scraper-nodes.md).
+Настройка сети, прав и worker описана в
+[production-скрапер-нодах](../deployment/terraform/scraper-nodes-production/README.md).
+Контракт нод и локальный запуск описаны в [scraper-nodes.md](scraper-nodes.md).

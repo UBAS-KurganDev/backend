@@ -53,7 +53,10 @@ def create_node_app(
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
-        return {"status": "ok"}
+        health = {"status": "ok"}
+        if node_settings.node_revision:
+            health["revision"] = node_settings.node_revision
+        return health
 
     @app.post(SEARCH_PATH, response_model=CapturedOffers)
     async def search(

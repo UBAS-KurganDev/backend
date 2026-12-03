@@ -6,9 +6,17 @@ provider "yandex" {
 
 locals {
   node_names = [
-    for index in range(var.node_count) : format("%s-%02d", var.name, index + 1)
+    for index in range(var.node_count) : format(
+      "%s-%s-%02d", var.name, var.bootstrap_version, index + 1
+    )
   ]
-  registry_host = split("/", var.image)[0]
+  registry_host          = split("/", var.image)[0]
+  manage_network         = var.subnet_id == null
+  subnet_id              = local.manage_network ? yandex_vpc_subnet.node[0].id : var.subnet_id
+  network_id             = local.manage_network ? yandex_vpc_network.node[0].id : data.yandex_vpc_subnet.existing[0].network_id
+  node_zone              = local.manage_network ? var.zone : data.yandex_vpc_subnet.existing[0].zone
+  manage_service_account = var.node_service_account_id == null
+  service_account_id     = local.manage_service_account ? yandex_iam_service_account.node[0].id : var.node_service_account_id
   node_token = (
     var.node_token != null && var.node_token != ""
     ? var.node_token
@@ -16,7 +24,7 @@ locals {
   )
   node_urls = [
     for instance in yandex_compute_instance.node :
-    "http://${instance.network_interface[0].nat_ip_address}:${var.node_port}"
+    "http://${var.public_ip ? instance.network_interface[0].nat_ip_address : instance.network_interface[0].ip_address}:${var.node_port}"
   ]
   cloud_init = [
     for name in local.node_names : templatefile(
@@ -41,29 +49,58 @@ resource "random_password" "node_token" {
 }
 
 resource "yandex_iam_service_account" "node" {
-  name = "${var.name}-vm"
+  count = local.manage_service_account ? 1 : 0
+  name  = "${var.name}-vm"
 }
 
 resource "yandex_resourcemanager_folder_iam_member" "registry_pull" {
+  count     = local.manage_service_account ? 1 : 0
   folder_id = var.folder_id
   role      = "container-registry.images.puller"
-  member    = "serviceAccount:${yandex_iam_service_account.node.id}"
+  member    = "serviceAccount:${local.service_account_id}"
 }
 
 resource "yandex_vpc_network" "node" {
-  name = "${var.name}-net"
+  count = local.manage_network ? 1 : 0
+  name  = "${var.name}-net"
 }
 
 resource "yandex_vpc_subnet" "node" {
+  count          = local.manage_network ? 1 : 0
   name           = "${var.name}-subnet"
   zone           = var.zone
-  network_id     = yandex_vpc_network.node.id
+  network_id     = yandex_vpc_network.node[0].id
   v4_cidr_blocks = [var.subnet_cidr]
+}
+
+data "yandex_vpc_subnet" "existing" {
+  count     = local.manage_network ? 0 : 1
+  subnet_id = var.subnet_id
+}
+
+moved {
+  from = yandex_iam_service_account.node
+  to   = yandex_iam_service_account.node[0]
+}
+
+moved {
+  from = yandex_resourcemanager_folder_iam_member.registry_pull
+  to   = yandex_resourcemanager_folder_iam_member.registry_pull[0]
+}
+
+moved {
+  from = yandex_vpc_network.node
+  to   = yandex_vpc_network.node[0]
+}
+
+moved {
+  from = yandex_vpc_subnet.node
+  to   = yandex_vpc_subnet.node[0]
 }
 
 resource "yandex_vpc_security_group" "node" {
   name       = "${var.name}-sg"
-  network_id = yandex_vpc_network.node.id
+  network_id = local.network_id
 
   ingress {
     description    = "Scraper node API"
@@ -89,12 +126,17 @@ resource "yandex_vpc_security_group" "node" {
   }
 }
 
+resource "terraform_data" "bootstrap" {
+  count            = var.node_count
+  triggers_replace = sha256(local.cloud_init[count.index])
+}
+
 resource "yandex_compute_instance" "node" {
   count                     = var.node_count
   name                      = local.node_names[count.index]
-  zone                      = var.zone
+  zone                      = local.node_zone
   platform_id               = var.platform_id
-  service_account_id        = yandex_iam_service_account.node.id
+  service_account_id        = local.service_account_id
   allow_stopping_for_update = true
 
   resources {
@@ -112,8 +154,8 @@ resource "yandex_compute_instance" "node" {
   }
 
   network_interface {
-    subnet_id          = yandex_vpc_subnet.node.id
-    nat                = true
+    subnet_id          = local.subnet_id
+    nat                = var.public_ip
     security_group_ids = [yandex_vpc_security_group.node.id]
   }
 
@@ -126,6 +168,10 @@ resource "yandex_compute_instance" "node" {
 
   scheduling_policy {
     preemptible = var.preemptible
+  }
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.bootstrap[count.index]]
   }
 
   depends_on = [yandex_resourcemanager_folder_iam_member.registry_pull]

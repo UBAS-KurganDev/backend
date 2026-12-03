@@ -3,8 +3,10 @@
 Корневой модуль Terraform для одной или нескольких независимых VM с
 `ubas-scraper-node`. Он создаёт отдельные VPC, subnet, группу безопасности,
 сервисный аккаунт и VM, устанавливает Docker через cloud-init, скачивает образ
-backend из Yandex Container Registry и запускает контейнер ноды. Worker
-подключается к этим нодам через `UBAS_AGENT_NODE_URLS`.
+backend из Yandex Container Registry и запускает контейнер ноды. systemd-таймер
+на каждой VM периодически проверяет тег образа, скачивает обновление и
+перезапускает контейнер. Worker подключается к нодам через
+`UBAS_AGENT_NODE_URLS`.
 
 Это прототип. Модуль не связан с продуктовой VM API/worker и не изменяет
 `ubas-backend`, его сеть, диск или PostgreSQL.
@@ -57,8 +59,12 @@ export TF_VAR_folder_id="<folder-id>"
 | `cloud_id` | `null` | Берётся из `YC_CLOUD_ID`, если не задан |
 | `zone` | `ru-central1-a` | Зона VM и subnet |
 | `name` | `ubas-scraper-node` | Префикс имён ресурсов |
-| `node_count` | `1` | Количество VM-нод |
-| `image` | `.../ubas-backend:master` | Образ с консольной командой ноды |
+| `bootstrap_version` | `2` | Версия cloud-init; изменение пересоздаёт VM |
+| `node_count` | `1` | Количество VM-нод; `0` удаляет VM |
+| `subnet_id` | `null` | Существующая подсеть; иначе модуль создаёт VPC и подсеть |
+| `public_ip` | `true` | Публичный IP ноды; при `false` нужен исходящий NAT в подсети |
+| `node_service_account_id` | `null` | Готовый аккаунт VM с правом pull; иначе модуль создаёт аккаунт |
+| `image` | `.../ubas-backend:master` | Образ; таймер ноды обновляет его по тегу |
 | `node_port` | `8101` | HTTP-порт ноды |
 | `node_concurrency` | `2` | Браузерные слоты на ноду |
 | `node_allowed_cidrs` | `["0.0.0.0/0"]` | Кто может вызывать API ноды |
@@ -90,8 +96,8 @@ node_count = 2
 - `worker_env` — закрытый фрагмент окружения worker.
 
 Добавьте фрагмент в окружение worker. `UBAS_AGENT_NODE_CONCURRENCY` должен
-совпадать со значением модуля. В `node_urls` используются публичные IP; worker
-внутри той же VPC должен брать адреса из `node_internal_urls`.
+совпадать со значением модуля. В `node_urls` используются приватные IP при
+`public_ip=false`. Для worker внутри той же VPC также доступны `node_internal_urls`.
 
 ## Безопасность и жизненный цикл
 
@@ -104,12 +110,12 @@ node_count = 2
   используйте зашифрованный remote backend и не коммитьте файлы состояния.
 - Сервисный аккаунт VM получает только `container-registry.images.puller`;
   постоянный IAM-токен на диск не записывается.
-- Cloud-init выполняется один раз. Изменение `image` не перезапускает его
-  автоматически. Чтобы обновить существующую ноду, замените VM:
-
-  ```shell
-  terraform apply -replace='yandex_compute_instance.node[0]'
-  ```
+- Cloud-init выполняется один раз. Контейнер обновляется сам: systemd-таймер
+  проверяет тег `image` раз в две минуты, скачивает новый digest и перезапускает
+  контейнер. `/healthz` возвращает поле `revision` из label образа
+  `org.opencontainers.image.revision`.
+- Изменения содержимого cloud-init пересоздают VM, чтобы новые настройки
+  вступили в силу. `bootstrap_version` позволяет явно запросить замену VM.
 
 - Удалить всё созданное модулем:
 
@@ -129,14 +135,20 @@ node_count = 2
 ```shell
 ssh ubuntu@<public-ip> sudo cloud-init status --long
 ssh ubuntu@<public-ip> sudo journalctl -u cloud-init --no-pager
-ssh ubuntu@<public-ip> sudo docker logs ubas-scraper-node-01
+ssh ubuntu@<public-ip> sudo docker logs ubas-scraper-node-2-01
 ```
 
 Проверка с машины, где запускался Terraform:
 
 ```shell
-curl -H "X-UBAS-Node-Token: <token>" http://<public-ip>:8101/healthz
+curl --fail http://<node-ip>:8101/healthz
 ```
 
 Если `apply.sh` сообщает, что нода не готова, проверьте, что образ скачался и VM
 может достучаться до `agent.ru` и Yandex Container Registry.
+
+## Раскатка из GitHub Actions
+
+Ручной workflow **Manage production scraper nodes** применяет обёртку
+[scraper-nodes-production](../scraper-nodes-production/README.md) с удалённым
+state, отдельной федеративной учётной записью и приватной подсетью.

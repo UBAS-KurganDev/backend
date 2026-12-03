@@ -36,7 +36,7 @@ RoutePlanner
 | Метод и путь | Назначение |
 | --- | --- |
 | `POST /v1/search` | `SearchRequest` -> `CapturedOffers` версии 2 |
-| `GET /healthz` | `{"status":"ok"}` без проверки источника |
+| `GET /healthz` | `{"status":"ok"}` и поле `revision`, если задана версия образа. Доступен без токена и не проверяет источник |
 
 Тело запроса:
 

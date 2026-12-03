@@ -22,7 +22,7 @@ output "node_internal_urls" {
 }
 
 output "node_urls" {
-  description = "Public node API origins, ready for UBAS_AGENT_NODE_URLS."
+  description = "Node API origins for UBAS_AGENT_NODE_URLS, using private IPs if public IPs are disabled."
   value       = local.node_urls
 }
 

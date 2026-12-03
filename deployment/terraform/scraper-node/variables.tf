@@ -27,13 +27,24 @@ variable "name" {
 }
 
 variable "node_count" {
-  description = "Number of independent scraper node VMs to create."
+  description = "Number of independent scraper node VMs to create. Zero removes all nodes."
   type        = number
   default     = 1
 
   validation {
-    condition     = var.node_count >= 1 && var.node_count <= 10
-    error_message = "node_count must be between 1 and 10."
+    condition     = var.node_count == floor(var.node_count) && var.node_count >= 0 && var.node_count <= 10
+    error_message = "node_count must be an integer between 0 and 10."
+  }
+}
+
+variable "bootstrap_version" {
+  description = "Cloud-init revision; bump it to recreate VMs after bootstrap changes."
+  type        = string
+  default     = "2"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._-]+$", var.bootstrap_version))
+    error_message = "bootstrap_version may contain letters, digits, dot, underscore and hyphen."
   }
 }
 
@@ -100,6 +111,24 @@ variable "subnet_cidr" {
   description = "IPv4 CIDR for the dedicated VPC subnet."
   type        = string
   default     = "10.20.0.0/24"
+}
+
+variable "subnet_id" {
+  description = "Existing subnet for the nodes. If null, create a dedicated VPC and subnet."
+  type        = string
+  default     = null
+}
+
+variable "node_service_account_id" {
+  description = "Existing VM identity with registry pull access. If null, create one in the node folder."
+  type        = string
+  default     = null
+}
+
+variable "public_ip" {
+  description = "Assign a public IP; private nodes need an outbound route through a NAT gateway."
+  type        = bool
+  default     = true
 }
 
 variable "node_port" {

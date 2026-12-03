@@ -73,12 +73,10 @@ else
 fi
 
 urls_json="$(terraform output -json node_urls)"
-token="$(terraform output -raw node_token)"
 while IFS= read -r url; do
   printf 'Waiting for %s/healthz ' "${url}"
   for attempt in $(seq 1 90); do
     if curl --fail --silent --show-error --max-time 5 \
-      --header "X-UBAS-Node-Token: ${token}" \
       "${url}/healthz" >/dev/null; then
       echo "ready"
       break

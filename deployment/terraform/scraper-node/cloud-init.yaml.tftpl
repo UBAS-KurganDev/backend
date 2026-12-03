@@ -3,65 +3,131 @@ package_update: false
 package_upgrade: false
 
 write_files:
-  - path: /usr/local/sbin/ubas-scraper-node-start
+  - path: /etc/ubas-scraper-node.env
+    owner: root:root
+    permissions: "0600"
+    content: |
+      IMAGE='${image}'
+      CONTAINER_NAME='${container_name}'
+      NODE_PORT='${node_port}'
+      NODE_TOKEN='${node_token}'
+      NODE_CONCURRENCY='${node_concurrency}'
+      NODE_TIMEOUT='${node_timeout}'
+      NODE_MAX_ATTEMPTS='${node_max_attempts}'
+      REGISTRY_HOST='${registry_host}'
+
+  - path: /usr/local/sbin/ubas-scraper-node-apply
     owner: root:root
     permissions: "0755"
     content: |
       #!/usr/bin/env bash
       set -euo pipefail
-      export DEBIAN_FRONTEND=noninteractive
-
-      apt-get update
-      apt-get install -y ca-certificates curl jq
-
-      install -m 0755 -d /etc/apt/keyrings
-      curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
-        -o /etc/apt/keyrings/docker.asc
-      chmod a+r /etc/apt/keyrings/docker.asc
-      . /etc/os-release
-      echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $${VERSION_CODENAME} stable" \
-        > /etc/apt/sources.list.d/docker.list
-      apt-get update
-      apt-get install -y docker-ce docker-ce-cli containerd.io
-      systemctl enable --now docker
-
       metadata_url="http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token"
-      iam_token="$(curl -fsS -H 'Metadata-Flavor: Google' "$${metadata_url}" | jq -r .access_token)"
+      iam_token="$(curl -fsS --max-time 10 -H 'Metadata-Flavor: Google' "$${metadata_url}" | jq -er '.access_token | select(length > 0)')"
       printf '%s' "$${iam_token}" | docker login \
         --username iam \
         --password-stdin \
-        '${registry_host}'
-      trap 'docker logout ${registry_host} >/dev/null 2>&1 || true' EXIT
+        "$${REGISTRY_HOST}"
+      trap 'docker logout "$${REGISTRY_HOST}" >/dev/null 2>&1 || true' EXIT
 
-      for attempt in $(seq 1 60); do
-        if docker pull '${image}'; then
-          break
-        fi
-        if [ "$${attempt}" -eq 60 ]; then
-          echo "container image pull failed" >&2
-          exit 1
-        fi
-        sleep 10
-      done
+      docker pull "$${IMAGE}"
+      image_id="$(docker image inspect --format '{{.Id}}' "$${IMAGE}")"
+      running_id="$(docker inspect --format '{{.Image}}' "$${CONTAINER_NAME}" 2>/dev/null || true)"
+      running_state="$(docker inspect --format '{{.State.Running}}' "$${CONTAINER_NAME}" 2>/dev/null || true)"
+      revision="$(docker image inspect \
+        --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' \
+        "$${image_id}")"
 
-      docker rm -f '${container_name}' >/dev/null 2>&1 || true
+      healthy() {
+        curl -fsS --max-time 2 "http://127.0.0.1:$${NODE_PORT}/healthz" \
+          | jq -e --arg revision "$${revision}" \
+            '.status == "ok" and ($revision == "" or .revision == $revision)' >/dev/null
+      }
+      if [ "$${running_id}" = "$${image_id}" ] && [ "$${running_state}" = "true" ] && healthy; then
+        exit 0
+      fi
+      docker rm -f "$${CONTAINER_NAME}" >/dev/null 2>&1 || true
       docker run -d \
-        --name '${container_name}' \
+        --name "$${CONTAINER_NAME}" \
         --restart unless-stopped \
         --entrypoint /opt/venv/bin/ubas-scraper-node \
         --shm-size=1g \
         --log-driver json-file \
         --log-opt max-size=10m \
         --log-opt max-file=3 \
-        -p '${node_port}:${node_port}' \
+        --label "org.opencontainers.image.revision=$${revision}" \
+        -p "$${NODE_PORT}:$${NODE_PORT}" \
         -e UBAS_AGENT_HEADLESS=true \
-        -e UBAS_AGENT_MAX_CONCURRENCY='${node_concurrency}' \
-        -e UBAS_AGENT_TIMEOUT_SECONDS='${node_timeout}' \
-        -e UBAS_AGENT_MAX_ATTEMPTS='${node_max_attempts}' \
-        -e UBAS_AGENT_NODE_TOKEN='${node_token}' \
-        '${image}' \
+        -e UBAS_AGENT_MAX_CONCURRENCY="$${NODE_CONCURRENCY}" \
+        -e UBAS_AGENT_TIMEOUT_SECONDS="$${NODE_TIMEOUT}" \
+        -e UBAS_AGENT_MAX_ATTEMPTS="$${NODE_MAX_ATTEMPTS}" \
+        -e UBAS_AGENT_NODE_TOKEN="$${NODE_TOKEN}" \
+        -e UBAS_AGENT_NODE_REVISION="$${revision}" \
+        "$${image_id}" \
         --host 0.0.0.0 \
-        --port '${node_port}'
+        --port "$${NODE_PORT}"
+
+      for attempt in {1..15}; do
+        if healthy; then
+          exit 0
+        fi
+        sleep 2
+      done
+      echo "Scraper node failed its local health check" >&2
+      exit 1
+
+  - path: /etc/systemd/system/ubas-scraper-node.service
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Ensure the UBAS scraper node container
+      After=docker.service network-online.target
+      Wants=network-online.target
+      Requires=docker.service
+
+      [Service]
+      Type=oneshot
+      EnvironmentFile=/etc/ubas-scraper-node.env
+      ExecStart=/usr/local/sbin/ubas-scraper-node-apply
+      TimeoutStartSec=600
+
+  - path: /etc/systemd/system/ubas-scraper-node.timer
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Refresh the UBAS scraper node image
+      After=docker.service network-online.target
+
+      [Timer]
+      OnBootSec=2min
+      OnUnitActiveSec=2min
+      RandomizedDelaySec=30s
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
 
 runcmd:
-  - [bash, /usr/local/sbin/ubas-scraper-node-start]
+  - |
+    bash -euo pipefail <<'BOOTSTRAP'
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y ca-certificates curl jq
+
+    install -m 0755 -d /etc/apt/keyrings
+    curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
+      -o /etc/apt/keyrings/docker.asc
+    chmod a+r /etc/apt/keyrings/docker.asc
+    . /etc/os-release
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $${VERSION_CODENAME} stable" \
+      > /etc/apt/sources.list.d/docker.list
+    apt-get update
+    apt-get install -y docker-ce docker-ce-cli containerd.io
+    systemctl enable --now docker
+
+    systemctl daemon-reload
+    systemctl enable --now ubas-scraper-node.timer
+    systemctl start ubas-scraper-node.service
+    BOOTSTRAP

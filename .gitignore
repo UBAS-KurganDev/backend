@@ -39,6 +39,7 @@ var/
 # Terraform local state and secrets
 .terraform/
 .terraform.lock.hcl
+!/deployment/terraform/scraper-nodes-production/.terraform.lock.hcl
 *.tfstate
 *.tfstate.*
 *.tfvars
