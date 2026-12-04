@@ -15,13 +15,11 @@ concurrency:
 
 permissions:
   contents: read
-  id-token: write
+  packages: write
 
 env:
-  YC_OIDC_AUDIENCE: https://github.com/UBAS-KurganDev
-  YC_SERVICE_ACCOUNT_ID: aje5uv722diotvqdgqb1
-  YC_REGISTRY: registry.yandexcloud.net
-  YC_REGISTRY_ID: cn12qrbnsnck5l6a3en0
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ghcr.io/ubas-kurgandev/backend
   VM_HOST: 153.51.167.77
 
 jobs:
@@ -30,73 +28,27 @@ jobs:
     if: github.ref == 'refs/heads/master'
     environment: production
     runs-on: ubuntu-latest
-    timeout-minutes: 135
+    timeout-minutes: 55
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Exchange GitHub OIDC token for Yandex Cloud IAM token
-        id: yc_auth
+      - name: Log in to GitHub Container Registry
         shell: bash
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          printf '%s' "${REGISTRY_TOKEN}" | docker login \
+            --username "${GITHUB_ACTOR}" \
+            --password-stdin \
+            "${REGISTRY}"
 
-          oidc_audience="${YC_OIDC_AUDIENCE//:/%3A}"
-          oidc_audience="${oidc_audience//\//%2F}"
-          oidc_response="$({
-            curl --fail --silent --show-error \
-              --header "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
-              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${oidc_audience}"
-          })"
-          oidc_token="$(jq --exit-status --raw-output '.value' <<<"${oidc_response}")"
-          echo "::add-mask::${oidc_token}"
-          OIDC_TOKEN="${oidc_token}" python - <<'PY'
-          import base64
-          import json
-          import os
-
-          payload = os.environ["OIDC_TOKEN"].split(".")[1]
-          payload += "=" * (-len(payload) % 4)
-          claims = json.loads(base64.urlsafe_b64decode(payload))
-          visible = {key: claims.get(key) for key in ("iss", "aud", "sub")}
-          print("GitHub OIDC claims:", json.dumps(visible, sort_keys=True))
-          PY
-
-          iam_response_file="$(mktemp)"
-          trap 'rm -f "${iam_response_file}"' EXIT
-          iam_status="$({
-            curl --silent --show-error \
-              --output "${iam_response_file}" \
-              --write-out '%{http_code}' \
-              --request POST \
-              --header 'Content-Type: application/x-www-form-urlencoded' \
-              --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange' \
-              --data-urlencode 'requested_token_type=urn:ietf:params:oauth:token-type:access_token' \
-              --data-urlencode "audience=${YC_SERVICE_ACCOUNT_ID}" \
-              --data-urlencode "subject_token=${oidc_token}" \
-              --data-urlencode 'subject_token_type=urn:ietf:params:oauth:token-type:id_token' \
-              https://auth.yandex.cloud/oauth/token
-          })"
-          if [[ "${iam_status}" != "200" ]]; then
-            error_message="$({
-              jq --compact-output \
-                '{error, error_description}' \
-                "${iam_response_file}"
-            } 2>/dev/null || printf '%s' 'unparseable response')"
-            echo "Yandex IAM token exchange failed (HTTP ${iam_status}): ${error_message}" >&2
-            exit 1
-          fi
-          iam_response="$(<"${iam_response_file}")"
-          iam_token="$(jq --exit-status --raw-output '.access_token' <<<"${iam_response}")"
-          echo "::add-mask::${iam_token}"
-          printf 'iam_token=%s\n' "${iam_token}" >>"${GITHUB_OUTPUT}"
-
-      - name: Build image
+      - name: Build and publish image
         timeout-minutes: 35
         shell: bash
         run: |
           set -euo pipefail
-          image="${YC_REGISTRY}/${YC_REGISTRY_ID}/ubas-backend"
           builder="ubas-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           trap 'docker buildx rm "${builder}" >/dev/null 2>&1 || true' EXIT
           docker buildx create \
@@ -111,30 +63,14 @@ jobs:
             --cache-to type=gha,mode=min,scope=ubas-backend,ignore-error=true \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --tag "${image}:${GITHUB_SHA}" \
-            --tag "${image}:master" \
-            --load \
+            --tag "${IMAGE_NAME}:${GITHUB_SHA}" \
+            --tag "${IMAGE_NAME}:master" \
+            --push \
             .
 
-      - name: Log in to Yandex Container Registry
-        shell: bash
-        env:
-          IAM_TOKEN: ${{ steps.yc_auth.outputs.iam_token }}
-        run: |
-          set -euo pipefail
-          printf '%s' "${IAM_TOKEN}" | docker login --username iam --password-stdin "${YC_REGISTRY}"
-
-      - name: Push commit image
-        timeout-minutes: 32
-        run: bash scripts/push-image.sh "${YC_REGISTRY}/${YC_REGISTRY_ID}/ubas-backend:${GITHUB_SHA}"
-
-      - name: Publish master tag
-        timeout-minutes: 32
-        run: bash scripts/push-image.sh "${YC_REGISTRY}/${YC_REGISTRY_ID}/ubas-backend:master"
-
-      - name: Log out of Yandex Container Registry
+      - name: Log out of GitHub Container Registry
         if: always()
-        run: docker logout "${YC_REGISTRY}"
+        run: docker logout "${REGISTRY}"
 
       - name: Wait for VM deployment
         shell: bash

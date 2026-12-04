@@ -6,7 +6,7 @@ readonly IMAGE="${1:?Pass the immutable Docker image digest}"
 readonly RELEASE_ID="${2:?Pass the release commit SHA}"
 readonly DEPLOY_ROOT="${UBAS_DEPLOY_ROOT:-/opt/ubas}"
 readonly RELEASE_DIR="${DEPLOY_ROOT}/staging/${RELEASE_ID}"
-readonly REGISTRY_PATH="registry.yandexcloud.net/cn12qrbnsnck5l6a3en0/ubas-backend"
+readonly REGISTRY_PATH="ghcr.io/ubas-kurgandev/backend"
 
 if [[ ! "${RELEASE_ID}" =~ ^[0-9a-f]{40}$ ]]; then
   echo "Release ID must be a full lowercase Git commit SHA" >&2
@@ -15,7 +15,7 @@ fi
 image_digest="${IMAGE#"${REGISTRY_PATH}@sha256:"}"
 if [[ "${IMAGE}" != "${REGISTRY_PATH}@sha256:${image_digest}" ]] \
   || [[ ! "${image_digest}" =~ ^[0-9a-f]{64}$ ]]; then
-  echo "Image must be an immutable digest from the UBAS registry" >&2
+  echo "Image must be an immutable digest from the UBAS GHCR package" >&2
   exit 2
 fi
 for file in compose.yaml deploy-production.sh planner.json poll-production.sh; do
