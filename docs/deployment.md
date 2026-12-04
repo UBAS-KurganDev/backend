@@ -28,6 +28,9 @@ Production-образ включает Chromium Headless Shell. Python-зави�
 VM раз в минуту анонимно проверяет публичный тег `master` системным timer. После
 pull используется digest, поэтому во время запуска mutable-тег уже не участвует.
 Unit-файлы и конфигурация Nginx находятся в [deployment](../deployment).
+Проверка использует отдельный пустой Docker config `/opt/ubas/.docker-ghcr`, чтобы
+сохранённые credentials других registry не влияли на анонимный GHCR pull. Загрузка
+образа ограничена десятью минутами; после ошибки timer повторяет попытку.
 
 ## Состояние VM
 

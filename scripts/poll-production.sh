@@ -4,8 +4,19 @@ set -Eeuo pipefail
 
 readonly DEPLOY_ROOT="${UBAS_DEPLOY_ROOT:-/opt/ubas}"
 readonly TRACKED_IMAGE="ghcr.io/ubas-kurgandev/backend:master"
+readonly DOCKER_CONFIG_DIR="${UBAS_DOCKER_CONFIG:-${DEPLOY_ROOT}/.docker-ghcr}"
+
+export DOCKER_CONFIG="${DOCKER_CONFIG_DIR}"
 
 cd "${DEPLOY_ROOT}"
+install -d -m 0700 "${DOCKER_CONFIG_DIR}"
+if [[ ! -f "${DOCKER_CONFIG_DIR}/config.json" ]]; then
+  printf '%s\n' '{}' >"${DOCKER_CONFIG_DIR}/config.json.next"
+  chmod 0600 "${DOCKER_CONFIG_DIR}/config.json.next"
+  mv -f \
+    "${DOCKER_CONFIG_DIR}/config.json.next" \
+    "${DOCKER_CONFIG_DIR}/config.json"
+fi
 exec 9>"${DEPLOY_ROOT}/poll.lock"
 if ! flock --nonblock 9; then
   echo "Another registry poll is already running"
@@ -24,7 +35,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker pull "${TRACKED_IMAGE}"
+timeout --signal=TERM --kill-after=30s 600 \
+  docker pull "${TRACKED_IMAGE}"
 image_id="$(docker image inspect --format '{{.Id}}' "${TRACKED_IMAGE}")"
 if [[ -f "${DEPLOY_ROOT}/.deployed-image-id" ]] \
   && [[ "$(<"${DEPLOY_ROOT}/.deployed-image-id")" == "${image_id}" ]]; then
