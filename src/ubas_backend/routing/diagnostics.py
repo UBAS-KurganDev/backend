@@ -41,6 +41,8 @@ class SearchDiagnostics:
     queries_started: int = 0
     queries_finished: int = 0
     queries_failed: int = 0
+    middle_queries_planned: int = 0
+    middle_queries_skipped: int = 0
     queries_cancelled: int = 0
     queries_incomplete: int = 0
     offers_received: int = 0
@@ -59,6 +61,8 @@ class SearchDiagnostics:
                     "phase": self.phase,
                     "elapsed_seconds": round(monotonic() - self.started_at, 3),
                     "queries_planned": self.queries_planned,
+                    "middle_queries_planned": self.middle_queries_planned,
+                    "middle_queries_skipped": self.middle_queries_skipped,
                     "queries_started": self.queries_started,
                     "queries_finished": self.queries_finished,
                     "queries_failed": self.queries_failed,

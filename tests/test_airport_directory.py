@@ -56,9 +56,9 @@ class AirportDirectoryTests(unittest.IsolatedAsyncioTestCase):
         service = SimpleNamespace(get_offers=AsyncMock(return_value=empty()))
         with patch("ubas_backend.agent_scraper.provider.datetime") as clock:
             clock.now.return_value = NOW
-            result = await AgentFlightProvider(service, airports=directory).search(
-                query(origin="LON")
-            )
+            provider = AgentFlightProvider(service, airports=directory)
+            self.assertEqual(provider.departure_timezones("LON"), ("Europe/London",))
+            result = await provider.search(query(origin="LON"))
         self.assertTrue(result.complete)
         calls = service.get_offers.call_args_list
         self.assertEqual(len(calls), 1)

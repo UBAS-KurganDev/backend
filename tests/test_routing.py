@@ -43,20 +43,32 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
                 result.routes[0].route.total_cost.amount, 20 if boundary == 2 else 50
             )
 
-    async def test_two_stops_are_excluded_for_through_and_separate_tickets(self):
+    async def test_two_stops_all_ticket_partitions_compete_by_atomic_price(self):
         parts = [
             segment("AAA", "BBB", 0),
             segment("BBB", "CCC", 3),
             segment("CCC", "ZZZ", 6),
         ]
-        for tickets in (
-            [offer("through", parts)],
-            [offer(i, [part]) for i, part in enumerate(parts)],
-        ):
-            self.assertEqual((await plan(tickets, visas=NoVisas())).routes, ())
+        tickets = [
+            offer("all", parts, 11),
+            offer("first-two", parts[:2], 12),
+            offer("last-two", parts[1:], 13),
+            *(offer(i, [part], i + 1) for i, part in enumerate(parts)),
+        ]
+        profiles = [profile("BBB", fee=5), profile("CCC", fee=5)]
+        result = await plan(tickets, profiles=profiles)
+        self.assertEqual(
+            [r.route.ticket_cost.amount for r in result.routes], [6, 11, 14, 15]
+        )
+        for ranked in result.routes:
+            self.assertEqual(len(ranked.route.stopovers), 2)
+            self.assertEqual(ranked.route.visa_cost.amount, 5)
+            self.assertFalse(ranked.route.full_cost_known)
+        legacy = await plan(tickets, config=PlannerConfig(max_route_segments=2))
+        self.assertEqual(legacy.routes, ())
 
-    async def test_four_stops_are_excluded(self):
-        cities = ("AAA", "BBB", "CCC", "DDD", "EEE", "ZZZ")
+    async def test_three_stops_are_excluded(self):
+        cities = ("AAA", "BBB", "CCC", "DDD", "ZZZ")
         tickets = [
             offer(i, [segment(a, b, i * 3)])
             for i, (a, b) in enumerate(zip(cities, cities[1:], strict=False))
