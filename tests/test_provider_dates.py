@@ -12,6 +12,7 @@ from planner_fixtures import (
     NoVisas,
     Provider,
     Topology,
+    airport,
     offer,
     segment,
 )
@@ -23,7 +24,7 @@ from ubas_backend.routing.offers import (
     TicketSearch,
     build_queries,
 )
-from ubas_backend.routing.planner import RoutePlanner
+from ubas_backend.routing.planner import IncompleteSearchError, RoutePlanner
 from ubas_backend.routing.schemas import FlightQuery, FlightSearchResult, RouteRequest
 
 
@@ -47,7 +48,7 @@ class SingleDayProvider:
 
 
 class ProviderDatesTests(unittest.IsolatedAsyncioTestCase):
-    def test_only_star_pairs_and_correct_segment_limits(self):
+    def test_first_stage_pairs_and_segment_limits(self):
         queries = tuple(
             build_queries(REQUEST, ("AAA", "ZZZ", "BBB", "CCC"), PlannerConfig())
         )
@@ -64,7 +65,7 @@ class ProviderDatesTests(unittest.IsolatedAsyncioTestCase):
         for query in queries:
             self.assertEqual(
                 query.max_segments,
-                2 if (query.origin, query.destination) == ("AAA", "ZZZ") else 1,
+                3 if (query.origin, query.destination) == ("AAA", "ZZZ") else 2,
             )
 
     def test_generated_dates_cover_padded_window_once_per_pair(self):
@@ -161,6 +162,95 @@ class ProviderDatesTests(unittest.IsolatedAsyncioTestCase):
             [r.route.total_cost.amount for r in result.routes], exhaustive(offers, [])
         )
         self.assertTrue(all(hasattr(q, "departure_date") for q in provider.queries))
+
+    async def test_middle_queries_use_utc_bounds_and_match_full_inventory(self):
+        # The connecting airport departs on the previous local day even though
+        # the airport where the passenger arrived in the same city uses UTC.
+        west = airport("BBB", "BBX", "Etc/GMT+12")
+        offers = [
+            offer("first", [segment("AAA", "BBB", 0)], 2),
+            offer("middle", [segment(west, "CCC", 5)], 7),
+            offer("last", [segment("CCC", "ZZZ", 9)], 3),
+            offer("too-late", [segment(west, "CCC", 96)], 1),
+            offer("reversed", [segment("CCC", "BBB", 4)], 1),
+        ]
+        offers.append(offers[1])
+
+        class WithAirportZones(Provider):
+            def departure_timezones(self, city):
+                return ("UTC", west.timezone) if city == "BBB" else ("UTC",)
+
+        for source, expected_offsets in (
+            (Provider, {-1, 0, 1}),
+            (WithAirportZones, {-1, 0}),
+        ):
+            provider = source(offers)
+            result = await RoutePlanner(
+                provider, Topology(offers), Cities(), visa_costs=NoVisas()
+            ).plan(REQUEST, now=NOW)
+            prices = [item.route.total_cost.amount for item in result.routes]
+            self.assertEqual(prices, exhaustive(offers, []))
+            self.assertEqual(prices, [12, 12])
+            middle = [
+                q
+                for q in provider.queries
+                if q.origin in ("BBB", "CCC") and q.destination in ("BBB", "CCC")
+            ]
+            self.assertEqual(
+                {(q.origin, q.destination, q.max_segments) for q in middle},
+                {("BBB", "CCC", 1)},
+            )
+            self.assertEqual(
+                {(q.departure_date - START.date()).days for q in middle},
+                expected_offsets,
+            )
+            self.assertEqual(len(provider.queries), len(set(provider.queries)))
+
+    async def test_middle_pair_requires_ordered_outer_flights(self):
+        offers = [
+            offer("first", [segment("AAA", "BBB", 7)]),
+            offer("last", [segment("CCC", "ZZZ", 9)]),
+        ]
+        graph = Topology(offers)
+        graph.links.add(("BBB", "CCC"))
+        provider = Provider(offers)
+        result = await RoutePlanner(provider, graph, Cities()).plan(REQUEST, now=NOW)
+        self.assertTrue(result.complete)
+        self.assertEqual(result.routes, ())
+        self.assertFalse(
+            any(q.origin == "BBB" and q.destination == "CCC" for q in provider.queries)
+        )
+
+    async def test_middle_stage_shares_budgets_and_requires_complete_source(self):
+        request = REQUEST.model_copy(update={"date_to": REQUEST.date_from})
+        offers = [
+            offer("first", [segment("AAA", "BBB", 0)]),
+            offer("middle", [segment("BBB", "CCC", 4)]),
+            offer("last", [segment("CCC", "ZZZ", 8)]),
+        ]
+
+        class IncompleteMiddle(Provider):
+            async def search(self, query):
+                if (query.origin, query.destination) == ("BBB", "CCC"):
+                    return FlightSearchResult(complete=False)
+                return await super().search(query)
+
+        for source, cfg, reason in (
+            (
+                Provider(offers),
+                PlannerConfig(max_provider_queries=13),
+                "provider_query_limit",
+            ),
+            (Provider(offers), PlannerConfig(max_total_offers=2), "total_offer_limit"),
+            (IncompleteMiddle(offers), PlannerConfig(), "incomplete_provider:BBB:CCC"),
+        ):
+            with (
+                self.subTest(reason=reason),
+                self.assertRaisesRegex(IncompleteSearchError, reason),
+            ):
+                await RoutePlanner(source, Topology(offers), Cities(), config=cfg).plan(
+                    request, now=NOW
+                )
 
     async def test_incomplete_day_is_not_split_or_retried(self):
         class Incomplete(SingleDayProvider):

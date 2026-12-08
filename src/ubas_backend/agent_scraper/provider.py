@@ -94,6 +94,9 @@ class AgentFlightProvider:
         single = self._airports.airport_for_code(code)
         return (single,) if single else ()
 
+    def departure_timezones(self, city: str) -> tuple[str, ...]:
+        return tuple(sorted({airport.timezone for airport in self._resolve(city)}))
+
     def _select(
         self,
         airports: tuple[Airport, ...],

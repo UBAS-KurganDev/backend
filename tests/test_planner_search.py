@@ -5,6 +5,7 @@ import unittest
 from datetime import UTC, timedelta
 from decimal import Decimal
 from itertools import product
+from zoneinfo import ZoneInfo
 
 from planner_fixtures import (
     NOW,
@@ -28,23 +29,38 @@ from ubas_backend.routing.planner import IncompleteSearchError, RoutePlanner
 from ubas_backend.routing.search import RouteSearch
 
 
-def exhaustive(offers, profiles, threshold=60):
+def exhaustive(offers, profiles, threshold=60, max_segments=3, request=REQUEST):
     scores = {item.city_code: item.tourism_score for item in profiles}
     found = []
     # Independent enumeration: no production builder, bound, index or selector.
-    for count in range(1, 3):
+    for count in range(1, max_segments + 1):
         for tickets in product(offers, repeat=count):
             parts = [part for ticket in tickets for part in ticket.segments]
-            if len(parts) > 2:
-                continue
-            if (
-                parts[0].origin.city_code != "AAA"
-                or parts[-1].destination.city_code != "ZZZ"
+            # Separate tickets join at selected intermediate cities. The
+            # endpoint cities can still occur inside an atomic ticket.
+            if any(
+                ticket.segments[-1].destination.city_code
+                in (request.origin, request.destination)
+                for ticket in tickets[:-1]
             ):
                 continue
-            if not REQUEST.date_from <= parts[0].departure_at.date() <= REQUEST.date_to:
+            if len(parts) > max_segments:
                 continue
-            if not REQUEST.date_from <= parts[-1].arrival_at.date() <= REQUEST.date_to:
+            if (
+                parts[0].origin.city_code != request.origin
+                or parts[-1].destination.city_code != request.destination
+            ):
+                continue
+            first, last = parts[0], parts[-1]
+            departure_day = first.departure_at.astimezone(
+                ZoneInfo(first.origin.timezone)
+            ).date()
+            arrival_day = last.arrival_at.astimezone(
+                ZoneInfo(last.destination.timezone)
+            ).date()
+            if not request.date_from <= departure_day <= request.date_to:
+                continue
+            if not request.date_from <= arrival_day <= request.date_to:
                 continue
             valid = True
             for first, second in zip(parts, parts[1:], strict=False):
@@ -53,6 +69,9 @@ def exhaustive(offers, profiles, threshold=60):
                     - first.arrival_at.astimezone(UTC)
                 ).total_seconds() / 3600
                 if first.destination.city_code != second.origin.city_code or hours <= 0:
+                    valid = False
+                    break
+                if first.destination.code != second.origin.code and hours < 2:
                     valid = False
                     break
                 if (
@@ -98,6 +117,19 @@ class SearchTests(unittest.IsolatedAsyncioTestCase):
                         rng.randint(0, 100),
                     )
                 )
+            # Guarantee feasible three-ticket chains among random alternatives.
+            start = rng.randint(0, 60)
+            legs = [
+                segment("AAA", "BBB", start),
+                segment("BBB", "CCC", start + 4),
+                segment("CCC", "ZZZ", start + 8),
+            ]
+            offers.extend(
+                offer(f"leg-{i}", [leg], rng.randrange(20))
+                for i, leg in enumerate(legs)
+            )
+            offers.append(offer("through-prefix", legs[:2], rng.randrange(40)))
+            offers.append(offer("through-suffix", legs[1:], rng.randrange(40)))
             # Stress atomic prices and duplicate multiplicity.
             offers += [
                 offer(
@@ -162,7 +194,7 @@ class SearchTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(IncompleteSearchError, "topology_discovery_limit"):
             await plan(offers, config=PlannerConfig(max_topology_cities=2))
 
-    async def test_paths_with_repeated_city_remain_searchable(self):
+    async def test_separate_ticket_joins_use_selected_intermediate_cities(self):
         offers = [
             offer("a", [segment("AAA", "BBB", 0)], 1),
             offer("b", [segment("BBB", "AAA", 3)], 1),

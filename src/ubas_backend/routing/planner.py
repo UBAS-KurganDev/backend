@@ -144,6 +144,7 @@ class RoutePlanner:
             request,
             diagnostics,
             now=fixed_now,
+            selected_hubs=cities[2:],
         )
         if not diagnostics.complete:
             raise IncompleteSearchError(tuple(diagnostics.warnings))
@@ -182,6 +183,7 @@ class RoutePlanner:
                 selected_hubs=cities[2:],
                 max_hubs=self.config.max_hubs,
                 limited=len(candidates) > len(cities),
+                max_route_segments=self.config.max_route_segments,
             ),
             evaluated_candidates=diagnostics.evaluated,
             rejected=dict(diagnostics.rejected),

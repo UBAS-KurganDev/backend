@@ -293,6 +293,7 @@ class SearchScope(Model):
     selected_hubs: tuple[Code, ...]
     max_hubs: int = Field(ge=1)
     limited: bool
+    max_route_segments: int | None = Field(default=None, ge=2, le=3)
 
 
 class PlanResult(Model):
