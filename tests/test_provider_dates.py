@@ -25,6 +25,7 @@ from ubas_backend.routing.offers import (
     build_queries,
 )
 from ubas_backend.routing.planner import IncompleteSearchError, RoutePlanner
+from ubas_backend.routing.ports import FlightProviderError
 from ubas_backend.routing.schemas import FlightQuery, FlightSearchResult, RouteRequest
 
 
@@ -205,6 +206,34 @@ class ProviderDatesTests(unittest.IsolatedAsyncioTestCase):
                 expected_offsets,
             )
             self.assertEqual(len(provider.queries), len(set(provider.queries)))
+
+    async def test_source_gaps_preserve_direct_and_two_stop_routes(self):
+        offers = [
+            offer("direct", [segment("AAA", "ZZZ", 1)], 20),
+            offer("first", [segment("AAA", "BBB", 0)], 2),
+            offer("middle", [segment("BBB", "CCC", 5)], 7),
+            offer("last", [segment("CCC", "ZZZ", 9)], 3),
+        ]
+
+        class PatchyProvider(Provider):
+            async def search(self, query):
+                if (query.origin, query.destination) == ("AAA", "CCC"):
+                    raise FlightProviderError("offline")
+                response = await super().search(query)
+                if query.destination == "BBB" and response.offers:
+                    return response.model_copy(update={"complete": False})
+                return response
+
+        result = await RoutePlanner(
+            PatchyProvider(offers), Topology(offers), Cities(), visa_costs=NoVisas()
+        ).plan(REQUEST, now=NOW)
+        self.assertFalse(result.complete)
+        self.assertIn("provider_unavailable:AAA:CCC", result.warnings)
+        self.assertIn("incomplete_provider:AAA:BBB", result.warnings)
+        self.assertEqual(
+            [r.route.total_cost.amount for r in result.routes], exhaustive(offers, [])
+        )
+        self.assertEqual(len(result.routes), 2)
 
     async def test_middle_pair_requires_ordered_outer_flights(self):
         offers = [
