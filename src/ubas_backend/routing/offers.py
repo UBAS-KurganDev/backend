@@ -131,23 +131,23 @@ class TicketSearch:
                 response = await self._search(query, diagnostics)
                 root = (query.origin, query.destination)
                 if response is None:
-                    diagnostics.partial(
+                    diagnostics.source_gap(
                         f"provider_unavailable:{query.origin}:{query.destination}"
                     )
                     continue
                 diagnostics.warnings.extend(response.warnings)
                 incomplete = not response.complete or len(response.offers) > query.limit
                 if incomplete:
-                    diagnostics.partial(
+                    diagnostics.source_gap(
                         f"incomplete_provider:{query.origin}:{query.destination}"
                     )
                 current = now or datetime.now(UTC)
-                for offer in response.offers:
+                for offer in response.offers[: query.limit]:
                     rejection = offer_rejection(offer, query, request, current)
                     if rejection is not None:
                         diagnostics.rejected[rejection.value] += 1
                         if rejection is OfferRejection.CONTRACT:
-                            diagnostics.partial("provider_contract_mismatch")
+                            diagnostics.source_gap("provider_contract_mismatch")
                         continue
                     if counts.get(root, 0) >= self.config.max_offers_per_search:
                         diagnostics.partial("offers_per_search_limit")
@@ -169,7 +169,7 @@ class TicketSearch:
 
         await collect_batch(unique_queries(queries))
         if (
-            diagnostics.complete
+            diagnostics.within_budget
             and self.config.max_route_segments == 3
             and len(selected_hubs) >= 2
         ):

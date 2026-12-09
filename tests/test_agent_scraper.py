@@ -34,7 +34,6 @@ from ubas_backend.agent_scraper.service import FlightSearchService
 from ubas_backend.routing.config import PlannerConfig
 from ubas_backend.routing.diagnostics import SearchDiagnostics
 from ubas_backend.routing.offers import TicketSearch
-from ubas_backend.routing.planner import IncompleteSearchError
 from ubas_backend.routing.ports import FlightProviderError
 from ubas_backend.routing.schemas import CityProfile, FlightQuery, RouteRequest
 from ubas_backend.routing.storage import (
@@ -233,8 +232,15 @@ class MappingTests(unittest.TestCase):
                 self.assertFalse(result.complete)
                 self.assertEqual(result.offers, ())
 
-    def test_business_and_mixed_cabins_are_outside_economy_scope(self):
-        for label in ("Бизнес", "Business", " BUSINESS ", " бизнес "):
+    def test_non_economy_and_mixed_cabins_are_outside_economy_scope(self):
+        for label in (
+            "Бизнес",
+            "Business",
+            " BUSINESS ",
+            " бизнес ",
+            "Премиум Эконом",
+            "Premium Economy",
+        ):
             for mixed in (False, True):
                 with self.subTest(label=label, mixed=mixed):
                     value = one_ticket()
@@ -910,23 +916,23 @@ class PlannerIntegrationTests(unittest.IsolatedAsyncioTestCase):
                         route_request = RouteRequest(
                             origin="SVX", destination="AYT", date_from=DAY, date_to=DAY
                         )
+                        result = await planner.plan(route_request, now=NOW)
+                        self.assertEqual(result.complete, not malformed)
                         if malformed:
-                            with self.assertRaises(IncompleteSearchError):
-                                await planner.plan(route_request, now=NOW)
-                        else:
-                            result = await planner.plan(route_request, now=NOW)
-                            self.assertTrue(result.complete)
-                            self.assertGreater(len(result.routes), 0)
-                            prices = [r.route.total_cost.amount for r in result.routes]
-                            self.assertEqual(prices, sorted(prices))
-                            for ranked in result.routes:
-                                route = ranked.route
-                                self.assertEqual(len(route.tickets), 1)
-                                ticket = route.tickets[0]
-                                self.assertEqual(ticket.provider, "agent-ru")
-                                self.assertEqual(ticket.fetched_at, NOW)
-                                self.assertEqual(route.ticket_cost, ticket.total_price)
-                                self.assertLessEqual(len(ticket.segments), 4)
+                            self.assertIn(
+                                "agent_mapping:missing_field", result.warnings
+                            )
+                        self.assertGreater(len(result.routes), 0)
+                        prices = [r.route.total_cost.amount for r in result.routes]
+                        self.assertEqual(prices, sorted(prices))
+                        for ranked in result.routes:
+                            route = ranked.route
+                            self.assertEqual(len(route.tickets), 1)
+                            ticket = route.tickets[0]
+                            self.assertEqual(ticket.provider, "agent-ru")
+                            self.assertEqual(ticket.fetched_at, NOW)
+                            self.assertEqual(route.ticket_cost, ticket.total_price)
+                            self.assertLessEqual(len(ticket.segments), 4)
                     self.assertFalse(cache._entries)
                     self.assertIn(request(), calls)
 

@@ -1,4 +1,4 @@
-"""MVP orchestration; successful responses contain only completed searches."""
+"""Route search orchestration and result coverage."""
 
 import asyncio
 from datetime import UTC, datetime
@@ -28,7 +28,7 @@ from ubas_backend.routing.search import RouteSearch
 
 
 class IncompleteSearchError(Exception):
-    """No partial cards may be published as a successful MVP result."""
+    """The search exceeded a budget or lacks coverage for an empty result."""
 
     def __init__(self, warnings: tuple[str, ...]) -> None:
         self.warnings = warnings
@@ -146,7 +146,7 @@ class RoutePlanner:
             now=fixed_now,
             selected_hubs=cities[2:],
         )
-        if not diagnostics.complete:
+        if not diagnostics.within_budget:
             raise IncompleteSearchError(tuple(diagnostics.warnings))
         if origin is None:
             origin_airports = {
@@ -173,8 +173,10 @@ class RoutePlanner:
         ranked = await RouteSearch(self.config, builder).run(
             offers, request, diagnostics, fixed_now or datetime.now(UTC)
         )
-        if not diagnostics.complete:
-            raise IncompleteSearchError(tuple(diagnostics.warnings))
+        if not diagnostics.within_budget or (
+            not ranked and not diagnostics.source_complete
+        ):
+            raise IncompleteSearchError(tuple(dict.fromkeys(diagnostics.warnings)))
         return PlanResult(
             routes=ranked,
             searched_cities=cities,
@@ -187,7 +189,7 @@ class RoutePlanner:
             ),
             evaluated_candidates=diagnostics.evaluated,
             rejected=dict(diagnostics.rejected),
-            complete=True,
+            complete=diagnostics.complete,
             warnings=tuple(dict.fromkeys(diagnostics.warnings)),
             generated_at=fixed_now or datetime.now(UTC),
         )
