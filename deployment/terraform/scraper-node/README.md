@@ -1,9 +1,9 @@
 # VM скрапер-ноды в Yandex Cloud
 
 Корневой модуль Terraform для одной или нескольких независимых VM с
-`ubas-scraper-node`. Он создаёт отдельные VPC, subnet, группу безопасности,
-сервисный аккаунт и VM, устанавливает Docker через cloud-init, скачивает образ
-backend из Yandex Container Registry и запускает контейнер ноды. systemd-таймер
+`ubas-scraper-node`. Он создаёт группу безопасности и VM, по умолчанию в
+отдельных VPC и подсети. Cloud-init устанавливает Docker, скачивает публичный
+образ backend из GHCR и запускает контейнер ноды. systemd-таймер
 на каждой VM периодически проверяет тег образа, скачивает обновление и
 перезапускает контейнер. Worker подключается к нодам через
 `UBAS_AGENT_NODE_URLS`.
@@ -16,9 +16,9 @@ backend из Yandex Container Registry и запускает контейнер 
 Что нужно заранее:
 
 - Terraform >= 1.9;
-- авторизованный `yc` CLI или `YC_TOKEN` с правами создавать compute, VPC, IAM
-  и сервисные аккаунты в выбранном каталоге;
-- образ backend уже опубликован в Yandex Container Registry workflow
+- авторизованный `yc` CLI или `YC_TOKEN` с правами создавать compute и VPC
+  в выбранном каталоге;
+- образ backend уже опубликован в GHCR workflow
   [deploy.yml](../../../.github/workflows/deploy.yml).
 
 Если `TF_CLI_CONFIG_FILE` не задан, `apply.sh` использует `terraformrc.yandex` и
@@ -63,8 +63,8 @@ export TF_VAR_folder_id="<folder-id>"
 | `node_count` | `1` | Количество VM-нод; `0` удаляет VM |
 | `subnet_id` | `null` | Существующая подсеть; иначе модуль создаёт VPC и подсеть |
 | `public_ip` | `true` | Публичный IP ноды; при `false` нужен исходящий NAT в подсети |
-| `node_service_account_id` | `null` | Готовый аккаунт VM с правом pull; иначе модуль создаёт аккаунт |
-| `image` | `.../ubas-backend:master` | Образ; таймер ноды обновляет его по тегу |
+| `node_service_account_id` | `null` | Необязательный аккаунт VM. Для образа в Yandex Container Registry модуль создаёт аккаунт с правом pull при `null` |
+| `image` | `ghcr.io/ubas-kurgandev/backend:master` | Образ; таймер ноды обновляет его по тегу |
 | `node_port` | `8101` | HTTP-порт ноды |
 | `node_concurrency` | `2` | Браузерные слоты на ноду |
 | `node_allowed_cidrs` | `["0.0.0.0/0"]` | Кто может вызывать API ноды |
@@ -108,8 +108,10 @@ node_count = 2
   можно использовать `WAIT_FOR_NODE=0`.
 - Токен хранится в Terraform state и в metadata/user-data VM. Для общего state
   используйте зашифрованный remote backend и не коммитьте файлы состояния.
-- Сервисный аккаунт VM получает только `container-registry.images.puller`;
-  постоянный IAM-токен на диск не записывается.
+- Для образа по умолчанию используется анонимный pull. При выборе образа
+  в `registry.yandexcloud.net` VM получает IAM-токен из metadata. Если модуль
+  создаёт аккаунт для этого образа, Terraform нужны права создать аккаунт,
+  назначить ему `container-registry.images.puller` и привязать к VM.
 - Cloud-init выполняется один раз. Контейнер обновляется сам: systemd-таймер
   проверяет тег `image` раз в две минуты, скачивает новый digest и перезапускает
   контейнер. `/healthz` возвращает поле `revision` из label образа
@@ -145,7 +147,7 @@ curl --fail http://<node-ip>:8101/healthz
 ```
 
 Если `apply.sh` сообщает, что нода не готова, проверьте, что образ скачался и VM
-может достучаться до `agent.ru` и Yandex Container Registry.
+может достучаться до `agent.ru` и реестра, указанного в `image`.
 
 ## Раскатка из GitHub Actions
 

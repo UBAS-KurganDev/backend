@@ -1,9 +1,9 @@
 # Production-скрапер-ноды
 
 [Deploy production](../../../.github/workflows/deploy.yml) публикует образ
-`ubas-backend:master` через GitHub OIDC от имени `ubas-ci`. Ноды самостоятельно
-загружают этот образ через systemd-таймер, как VM основного backend. Для pull каждая
-VM получает IAM-токен своего сервисного аккаунта из metadata service.
+`ghcr.io/ubas-kurgandev/backend:master` с помощью встроенного `GITHUB_TOKEN`.
+Ноды скачивают публичный образ анонимно через systemd-таймер, как VM основного
+backend.
 
 [Manage production scraper nodes](../../../.github/workflows/scraper-nodes.yml)
 запускается вручную на `master`. Workflow создаёт, заменяет и масштабирует VM и
@@ -30,26 +30,22 @@ VM получает IAM-токен своего сервисного аккау�
    исходящий трафик, разрешите из его группы безопасности TCP 8101 до подсети
    нод.
 
-## 2. Сервисные аккаунты
+## 2. Сервисный аккаунт Terraform
 
-В **Identity and Access Management → Сервисные аккаунты** создайте два
-аккаунта в выбранном каталоге. В именах ниже можно использовать свой префикс.
+В **Identity and Access Management → Сервисные аккаунты** создайте
+`ubas-scraper-tf` в выбранном каталоге.
 
 | Аккаунт | Где назначить | Роль |
 | --- | --- | --- |
-| `ubas-scraper-vm` | В **Container Registry → ubas → Права доступа** | `container-registry.images.puller` |
 | `ubas-scraper-tf` | В каталоге VM | `compute.editor` |
 | `ubas-scraper-tf` | На каталоге и сети, где создаётся группа безопасности | `vpc.securityGroups.admin` |
 | `ubas-scraper-tf` | На VPC или каталоге сети | `vpc.user` для подключения VM к сети |
-| `ubas-scraper-tf` | На сервисном аккаунте `ubas-scraper-vm` | `iam.serviceAccounts.user` |
 | `ubas-scraper-tf` | В каталоге аккаунта Terraform | `iam.serviceAccounts.ephemeralAccessKeyAdmin` |
 
-Если оба аккаунта и сеть находятся в одном каталоге, проверьте наследование
-ролей на его ресурсах. Для бакета права добавляются отдельно. Аккаунт
-`ubas-ci` продолжает публиковать образ через старое окружение `production`.
+Если аккаунт и сеть находятся в одном каталоге, проверьте наследование ролей
+на его ресурсах. Для бакета права добавляются отдельно.
 [Права Compute Cloud](https://yandex.cloud/ru/docs/compute/security/),
-[VPC](https://yandex.cloud/ru/docs/vpc/security/) и
-[Container Registry](https://yandex.cloud/ru/docs/container-registry/operations/roles/grant).
+[VPC](https://yandex.cloud/ru/docs/vpc/security/).
 
 ## 3. Привязка GitHub OIDC
 
@@ -111,7 +107,6 @@ VM получает IAM-токен своего сервисного аккау�
 | --- | --- |
 | `YC_FOLDER_ID` | ID каталога VM и группы безопасности |
 | `YC_SCRAPER_SUBNET_ID` | Подсеть для нод |
-| `YC_SCRAPER_VM_SERVICE_ACCOUNT_ID` | Аккаунт VM для pull |
 | `YC_INFRA_SERVICE_ACCOUNT_ID` | Аккаунт Terraform с привязкой к OIDC |
 | `UBAS_SCRAPER_NODE_CIDRS` | JSON-список разрешённых IPv4 CIDR worker, например `["10.10.0.5/32"]` |
 | `TF_STATE_BUCKET` | Имя бакета без URL и префикса |
@@ -127,8 +122,7 @@ VM получает IAM-токен своего сервисного аккау�
 2. Откройте **Actions → Manage production scraper nodes → Run workflow**.
    Выберите `master`, для первого запуска на пустом state задайте `node_count=1`.
    В сводке появится список приватных URL в формате `UBAS_AGENT_NODE_URLS`.
-   В Compute Cloud проверьте, что у созданной VM приватный IPv4 и к ней
-   привязан аккаунт `ubas-scraper-vm`.
+   В Compute Cloud проверьте, что у созданной VM только приватный IPv4.
 3. С VM worker проверьте `curl --fail http://<private-ip>:8101/healthz` для каждой
    ноды. Поле `revision` должно совпасть с SHA ожидаемого образа. Terraform
    подтверждает состояние инфраструктуры, а проверка из сети worker подтверждает
@@ -162,9 +156,10 @@ VM получает IAM-токен своего сервисного аккау�
 
 Если уже применялась прежняя обёртка Terraform, сохраните тот же bucket и ключ,
 сделайте резервную копию state и просмотрите plan перед запуском. Переход на
-подготовленные подсеть и аккаунт VM удалит ранее управляемые этой обёрткой сеть,
-подсеть и аккаунт, а VM будут заменены. Смена формата доступа к S3 не требует
-переноса state.
+подготовленную подсеть удалит прежние сеть и подсеть, если ими управляла эта
+обёртка. При переходе с Yandex Container Registry на GHCR изменится cloud-init,
+поэтому Terraform заменит VM и их приватные IP могут измениться. Смена формата
+доступа к S3 не требует переноса state.
 
 ## Диагностика
 
@@ -175,7 +170,7 @@ VM получает IAM-токен своего сервисного аккау�
 | `AccessDenied` при чтении, записи или снятии блокировки state | Проверьте имя бакета, доступ аккаунта Terraform к объектам, настройку S3-аутентификации и права KMS. |
 | VM создана, `/healthz` с worker не доступен | Проверьте VPC, исходящий доступ worker на TCP 8101, CIDR и IP ноды. В Compute Cloud откройте страницу VM и вывод последовательного порта, чтобы проверить загрузку и cloud-init. |
 | `/healthz` отвечает, а поиск получает 401 | Сверьте значение `UBAS_AGENT_NODE_TOKEN` на worker и в GitHub environment. После обновления `.env` пересоздайте worker. |
-| Нода отвечает старой ревизией | Проверьте тег `master`, право аккаунта VM на pull и исходящий доступ к registry. Если настроен административный доступ на VM, проверьте `journalctl -u ubas-scraper-node.service`. |
+| Нода отвечает старой ревизией | Проверьте публичный тег `master` и исходящий доступ к GHCR. Если настроен административный доступ на VM, проверьте `journalctl -u ubas-scraper-node.service`. |
 
 [Получение вывода последовательного порта](https://yandex.cloud/ru/docs/compute/operations/vm-info/get-serial-port-output).
 
@@ -191,7 +186,6 @@ VM получает IAM-токен своего сервисного аккау�
 
 [Тарифы Compute Cloud](https://yandex.cloud/ru/docs/compute/pricing),
 [VPC](https://yandex.cloud/ru/docs/vpc/pricing),
-[Container Registry](https://yandex.cloud/ru/docs/container-registry/pricing),
 [Object Storage](https://yandex.cloud/ru/docs/storage/pricing) и
 [KMS](https://yandex.cloud/ru/docs/kms/pricing).
 
@@ -211,7 +205,7 @@ VM получает IAM-токен своего сервисного аккау�
   bucket и ключ. Пустое состояние не знает о существующих VM.
 - **Разовый тест отдельной VM.** Запускайте [обычный Terraform-модуль](../scraper-node/README.md)
   с одной машины и храните локальный state в защищённом месте с резервной
-  копией. Для приватного теста задайте существующую подсеть, аккаунт VM,
+  копией. Для приватного теста задайте существующую подсеть,
   `public_ip=false` и CIDR worker. Это отдельный набор ресурсов, им нельзя
   параллельно управлять из production workflow.
 - **Текущий worker справляется.** Оставьте `UBAS_AGENT_NODE_URLS` пустым.

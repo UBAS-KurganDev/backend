@@ -9,6 +9,8 @@ Type=oneshot
 User=ubas
 Group=ubas
 ExecStart=/opt/ubas/poll-production.sh
+Environment=UBAS_DOCKER_CONFIG=/opt/ubas/.docker-ghcr
+TimeoutStartSec=11min
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true

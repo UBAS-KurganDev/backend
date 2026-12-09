@@ -15,7 +15,7 @@ locals {
   subnet_id              = local.manage_network ? yandex_vpc_subnet.node[0].id : var.subnet_id
   network_id             = local.manage_network ? yandex_vpc_network.node[0].id : data.yandex_vpc_subnet.existing[0].network_id
   node_zone              = local.manage_network ? var.zone : data.yandex_vpc_subnet.existing[0].zone
-  manage_service_account = var.node_service_account_id == null
+  manage_service_account = local.registry_host == "registry.yandexcloud.net" && var.node_service_account_id == null
   service_account_id     = local.manage_service_account ? yandex_iam_service_account.node[0].id : var.node_service_account_id
   node_token = (
     var.node_token != null && var.node_token != ""

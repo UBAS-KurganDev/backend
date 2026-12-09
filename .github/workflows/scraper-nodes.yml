@@ -35,7 +35,6 @@ jobs:
       TF_STATE_KEY: ${{ vars.TF_STATE_KEY || 'scraper-nodes/production.tfstate' }}
       TF_VAR_folder_id: ${{ vars.YC_FOLDER_ID }}
       TF_VAR_subnet_id: ${{ vars.YC_SCRAPER_SUBNET_ID }}
-      TF_VAR_node_service_account_id: ${{ vars.YC_SCRAPER_VM_SERVICE_ACCOUNT_ID }}
       TF_VAR_node_allowed_cidrs: ${{ vars.UBAS_SCRAPER_NODE_CIDRS }}
       TF_VAR_node_count: ${{ inputs.node_count }}
       YC_INFRA_SERVICE_ACCOUNT_ID: ${{ vars.YC_INFRA_SERVICE_ACCOUNT_ID }}
@@ -51,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           for name in TF_STATE_BUCKET TF_VAR_folder_id TF_VAR_subnet_id \
-            TF_VAR_node_service_account_id TF_VAR_node_allowed_cidrs YC_INFRA_SERVICE_ACCOUNT_ID; do
+            TF_VAR_node_allowed_cidrs YC_INFRA_SERVICE_ACCOUNT_ID; do
             if [[ -z "${!name}" ]]; then
               echo "Missing configuration: ${name}" >&2
               exit 1

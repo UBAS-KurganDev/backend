@@ -26,6 +26,7 @@ from ubas_backend.query_manager.ports import (
 from ubas_backend.query_manager.schemas import (
     GetQueryResponse,
     QueryFailure,
+    QueryProgress,
     QueryResult,
     SubmitQueryRequest,
     SubmitQueryResponse,
@@ -149,6 +150,7 @@ class PostgresQueryRepository:
                         RouteQueryRow.failure_code,
                         RouteQueryRow.failure_message,
                         RouteQueryRow.failure_retryable,
+                        RouteQueryRow.progress_json,
                     )
                 ],
             )
@@ -171,6 +173,11 @@ class PostgresQueryRepository:
                 attempt=row.attempt,
                 result_available=row.status == "completed",
                 failure=failure,
+                progress=(
+                    QueryProgress.model_validate(row.progress_json)
+                    if row.progress_json is not None
+                    else None
+                ),
             )
 
     async def get_result(self, query_id: UUID) -> QueryResult:
@@ -230,6 +237,7 @@ class PostgresQueryRepository:
             row.lease_expires_at = now + self._lease_duration
             row.failure_code = row.failure_message = None
             row.failure_retryable = False
+            row.progress_json = None
             return ClaimedQuery(
                 query_id=row.id,
                 request=RouteRequest.model_validate(row.request_json),
@@ -325,6 +333,8 @@ class PostgresQueryRepository:
             row.failure_code = failure.code
             row.failure_message = failure.message
             row.failure_retryable = retryable
+            if retryable:
+                row.progress_json = None
             row.lease_token = row.lease_expires_at = None
             return True
 
@@ -352,3 +362,18 @@ class PostgresQueryRepository:
                 .returning(RouteQueryRow.id)
             )
             return extended is not None
+
+    async def update_progress(
+        self, query_id: UUID, lease_token: UUID, progress: QueryProgress
+    ) -> bool:
+        async with self._sessions.begin() as session:
+            saved = await session.scalar(
+                update(RouteQueryRow)
+                .where(self._owned(query_id, lease_token))
+                .values(
+                    progress_json=progress.model_dump(mode="json"),
+                    updated_at=func.clock_timestamp(),
+                )
+                .returning(RouteQueryRow.id)
+            )
+            return saved is not None

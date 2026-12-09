@@ -2,7 +2,7 @@
 folder_id = "<yandex-cloud-folder-id>"
 
 # Immutable image tag is safer than the mutable master tag.
-# image = "registry.yandexcloud.net/cn12qrbnsnck5l6a3en0/ubas-backend:<git-sha>"
+# image = "ghcr.io/ubas-kurgandev/backend:<git-sha>"
 
 # node_count = 2
 # node_allowed_cidrs = ["203.0.113.10/32"]  # worker egress address

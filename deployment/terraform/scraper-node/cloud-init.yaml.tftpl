@@ -22,13 +22,17 @@ write_files:
     content: |
       #!/usr/bin/env bash
       set -euo pipefail
-      metadata_url="http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token"
-      iam_token="$(curl -fsS --max-time 10 -H 'Metadata-Flavor: Google' "$${metadata_url}" | jq -er '.access_token | select(length > 0)')"
-      printf '%s' "$${iam_token}" | docker login \
-        --username iam \
-        --password-stdin \
-        "$${REGISTRY_HOST}"
-      trap 'docker logout "$${REGISTRY_HOST}" >/dev/null 2>&1 || true' EXIT
+      DOCKER_CONFIG="$(mktemp -d)"
+      export DOCKER_CONFIG
+      trap 'rm -rf -- "$${DOCKER_CONFIG}"' EXIT
+      if [[ "$${REGISTRY_HOST}" == registry.yandexcloud.net ]]; then
+        metadata_url="http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token"
+        iam_token="$(curl -fsS --max-time 10 -H 'Metadata-Flavor: Google' "$${metadata_url}" | jq -er '.access_token | select(length > 0)')"
+        printf '%s' "$${iam_token}" | docker login \
+          --username iam \
+          --password-stdin \
+          "$${REGISTRY_HOST}"
+      fi
 
       docker pull "$${IMAGE}"
       image_id="$(docker image inspect --format '{{.Id}}' "$${IMAGE}")"

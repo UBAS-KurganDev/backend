@@ -51,7 +51,7 @@ variable "bootstrap_version" {
 variable "image" {
   description = "Container image with the ubas-scraper-node console script."
   type        = string
-  default     = "registry.yandexcloud.net/cn12qrbnsnck5l6a3en0/ubas-backend:master"
+  default     = "ghcr.io/ubas-kurgandev/backend:master"
 
   validation {
     condition     = length(trimspace(var.image)) > 0
@@ -120,7 +120,7 @@ variable "subnet_id" {
 }
 
 variable "node_service_account_id" {
-  description = "Existing VM identity with registry pull access. If null, create one in the node folder."
+  description = "Optional VM identity. For images in Yandex Container Registry, create an identity with pull access if null."
   type        = string
   default     = null
 }

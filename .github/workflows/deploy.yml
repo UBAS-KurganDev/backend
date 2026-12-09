@@ -11,17 +11,15 @@ on:
 
 concurrency:
   group: production
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
-  id-token: write
+  packages: write
 
 env:
-  YC_OIDC_AUDIENCE: https://github.com/UBAS-KurganDev
-  YC_SERVICE_ACCOUNT_ID: aje5uv722diotvqdgqb1
-  YC_REGISTRY: registry.yandexcloud.net
-  YC_REGISTRY_ID: cn12qrbnsnck5l6a3en0
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ghcr.io/ubas-kurgandev/backend
   VM_HOST: 153.51.167.77
 
 jobs:
@@ -30,41 +28,49 @@ jobs:
     if: github.ref == 'refs/heads/master'
     environment: production
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Exchange GitHub OIDC token for Yandex Cloud IAM token
-        id: yc_auth
-        uses: ./.github/actions/yandex-iam-token
-        with:
-          service_account_id: ${{ env.YC_SERVICE_ACCOUNT_ID }}
-          audience: ${{ env.YC_OIDC_AUDIENCE }}
-
-      - name: Build and push images
+      - name: Log in to GitHub Container Registry
         shell: bash
         env:
-          IAM_TOKEN: ${{ steps.yc_auth.outputs.iam_token }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          immutable_image="${YC_REGISTRY}/${YC_REGISTRY_ID}/ubas-backend:${GITHUB_SHA}"
-          master_image="${YC_REGISTRY}/${YC_REGISTRY_ID}/ubas-backend:master"
-          trap 'docker logout "${YC_REGISTRY}" >/dev/null 2>&1 || true' EXIT
-
-          printf '%s' "${IAM_TOKEN}" | docker login \
-            --username iam \
+          printf '%s' "${REGISTRY_TOKEN}" | docker login \
+            --username "${GITHUB_ACTOR}" \
             --password-stdin \
-            "${YC_REGISTRY}"
-          docker build \
+            "${REGISTRY}"
+
+      - name: Build and publish image
+        timeout-minutes: 35
+        shell: bash
+        run: |
+          set -euo pipefail
+          builder="ubas-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker buildx rm "${builder}" >/dev/null 2>&1 || true' EXIT
+          docker buildx create \
+            --name "${builder}" \
+            --driver docker-container \
+            --use
+          docker buildx inspect --bootstrap
+          docker buildx build \
             --pull \
+            --progress plain \
+            --cache-from type=gha,scope=ubas-backend \
+            --cache-to type=gha,mode=min,scope=ubas-backend,ignore-error=true \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --tag "${immutable_image}" \
-            --tag "${master_image}" \
+            --tag "${IMAGE_NAME}:${GITHUB_SHA}" \
+            --tag "${IMAGE_NAME}:master" \
+            --push \
             .
-          docker push "${immutable_image}"
-          docker push "${master_image}"
+
+      - name: Log out of GitHub Container Registry
+        if: always()
+        run: docker logout "${REGISTRY}"
 
       - name: Wait for VM deployment
         shell: bash

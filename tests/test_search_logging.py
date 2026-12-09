@@ -8,7 +8,11 @@ from unittest.mock import patch
 from planner_fixtures import NOW, REQUEST, Cities, Geography, Provider, Topology
 
 from ubas_backend.routing.config import PlannerConfig
-from ubas_backend.routing.diagnostics import SearchDiagnostics, query_context
+from ubas_backend.routing.diagnostics import (
+    SearchDiagnostics,
+    SearchProgress,
+    query_context,
+)
 from ubas_backend.routing.offers import TicketSearch
 from ubas_backend.routing.planner import IncompleteSearchError, RoutePlanner
 from ubas_backend.routing.schemas import FlightQuery, FlightSearchResult
@@ -124,3 +128,22 @@ class LoggingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(diagnostics.queries_incomplete, 1)
         self.assertEqual(diagnostics.queries_cancelled, 1)
         self.assertEqual(SearchDiagnostics().queries_started, 0)
+
+    async def test_planner_publishes_progress_snapshots(self):
+        snapshots: list[SearchProgress] = []
+
+        async def capture(snapshot: SearchProgress) -> None:
+            snapshots.append(snapshot)
+
+        planner = RoutePlanner(
+            Provider(()),
+            Topology(),
+            Cities(),
+            geography=Geography(),
+            config=PlannerConfig(),
+        )
+        await planner.plan(REQUEST, now=NOW, progress=capture)
+        self.assertTrue(snapshots)
+        self.assertEqual(snapshots[-1].phase, "routes")
+        self.assertGreater(snapshots[-1].queries_planned, 0)
+        self.assertEqual(snapshots[-1].queries_active, 0)

@@ -15,6 +15,7 @@ from ubas_backend.query_manager.ports import IdempotencyConflictError
 from ubas_backend.query_manager.repository import PostgresQueryRepository
 from ubas_backend.query_manager.schemas import (
     QueryFailure,
+    QueryProgress,
     QueryResult,
     SubmitQueryRequest,
 )
@@ -117,6 +118,22 @@ class PostgresTests(unittest.IsolatedAsyncioTestCase):
         new = await self.repo.claim_next()
         result = QueryResult(query_id=old.query_id, result=empty_result())
         self.assertNotEqual(old.lease_token, new.lease_token)
+        progress = QueryProgress(
+            phase="tickets",
+            queries_planned=20,
+            queries_started=8,
+            queries_finished=4,
+            queries_active=4,
+            queries_failed=0,
+            offers_received=10,
+        )
+        self.assertFalse(
+            await self.repo.update_progress(old.query_id, old.lease_token, progress)
+        )
+        self.assertTrue(
+            await self.repo.update_progress(new.query_id, new.lease_token, progress)
+        )
+        self.assertEqual((await self.repo.get(new.query_id)).progress, progress)
         self.assertFalse(
             await self.repo.complete(old.query_id, old.lease_token, result)
         )

@@ -1,40 +1,43 @@
 # Production deployment в Yandex Cloud
 
-Backend разворачивается на одной минимальной VM из приватного Yandex Cloud
-Registry. Workflow [deploy.yml](../.github/workflows/deploy.yml) запускается после
-push в `master` или вручную на `master`, собирает образ с неизменяемым тегом полного
-Git SHA, публикует его и обновляет API и worker через Docker Compose.
+Backend разворачивается на одной минимальной VM в Yandex Cloud. Образы хранятся
+в публичном GitHub Container Registry: `ghcr.io/ubas-kurgandev/backend`.
+Workflow [deploy.yml](../.github/workflows/deploy.yml) запускается после push в
+`master` или вручную на `master`, собирает образ с неизменяемым тегом полного Git
+SHA, публикует его и обновляет API и worker через Docker Compose.
 
 ## Ресурсы
 
 - folder: `prod` (`b1g74ku9ruilbkb9ie56`);
-- registry: `ubas` (`cn12qrbnsnck5l6a3en0`);
-- lifecycle policy: `ubas-keep-latest-five` (`cn16d5s5dj12dnvgqtpe`),
-  выключена до подтверждения политики хранения;
 - VM: `ubas-backend` (`fv4k2j5mqppooderha86`), `153.51.167.77`;
-- CI service account: `ubas-ci` (`aje5uv722diotvqdgqb1`), только push образов;
-- VM service account: `ubas-vm` (`ajevumq38a3sgbu6rf8l`), только pull образов.
+- GHCR package: `ghcr.io/ubas-kurgandev/backend`, связан с публичным репозиторием
+  `UBAS-KurganDev/backend`.
 
-CI получает IAM-токен через GitHub OIDC и workload identity federation
-`ubas-github` (`ajenncsq1buh0g2fghsf`). Постоянный ключ сервисного аккаунта не
-создаётся. Федерация допускает только subject production environment. Организация
-GitHub добавляет в него стабильные числовые ID владельца и репозитория, поэтому
-фактическая привязка равна
-`repo:UBAS-KurganDev@334516411/backend@1390760795:environment:production`.
-Job дополнительно проверяет, что ref равен `refs/heads/master`. GitHub secrets для
-deployment не нужны.
+Workflow публикует образ через временный `GITHUB_TOKEN` с `packages: write`.
+Постоянные ключи, Yandex IAM-токен и пользовательские GitHub secrets для deployment
+не нужны. Job дополнительно проверяет, что ref равен `refs/heads/master`.
 
-VM раз в минуту проверяет тег `master` системным timer. Pull выполняется от имени
-прикреплённого `ubas-vm` через metadata service. После pull используется digest,
-поэтому во время запуска mutable-тег уже не участвует.
+BuildKit собирает образ один раз, использует GitHub Actions cache и одной операцией
+публикует тег коммита и тег `master`. На сборку и публикацию отведено 35 минут.
+Новый production-run отменяет предыдущий.
+
+Production-образ включает Chromium Headless Shell. Python-зависимости копируются
+в образ один раз. Поверх них устанавливается wheel приложения, поэтому правки
+в src позволяют переиспользовать слои зависимостей и браузера.
+
+VM раз в минуту анонимно проверяет публичный тег `master` системным timer. После
+pull используется digest, поэтому во время запуска mutable-тег уже не участвует.
 Unit-файлы и конфигурация Nginx находятся в [deployment](../deployment).
+Проверка использует отдельный пустой Docker config `/opt/ubas/.docker-ghcr`, чтобы
+сохранённые credentials других registry не влияли на анонимный GHCR pull. Загрузка
+образа ограничена десятью минутами; после ошибки timer повторяет попытку.
 
 ## Состояние VM
 
 Постоянные файлы находятся в `/opt/ubas`:
 
 - `.env` — runtime-настройки и пароль PostgreSQL; workflow его не перезаписывает;
-- `.deploy.env` — только `UBAS_IMAGE` текущего релиза;
+- `.deploy.env` — `UBAS_IMAGE` и несекретные release-настройки производительности;
 - `current-release` — SHA успешно запущенного релиза, доступный как `/__version`;
 - `var/topology-catalog.sqlite3` и topology snapshot — данные планировщика;
 - `config/planner.json` — версия из `master`;
@@ -42,13 +45,15 @@ Unit-файлы и конфигурация Nginx находятся в [deploym
 
 Каталог и PostgreSQL volume не входят в образ и не удаляются при деплое. Compose
 публикует API только на `127.0.0.1:8000`; внешний порт 80 обслуживает Nginx.
+Production release фиксирует HTTP-пул в восемь запросов, Playwright fallback в
+два браузера и memory cache в 1024 ответа. Эти значения обновляются вместе с
+кодом и имеют приоритет над устаревшими значениями постоянного `.env`.
 
 ## Порядок обновления
 
-1. GitHub обменивает OIDC JWT на короткоживущий IAM-токен `ubas-ci`.
+1. GitHub Actions получает встроенный короткоживущий `GITHUB_TOKEN`.
 2. Собираются и публикуются immutable-тег `<git-sha>` и отслеживаемый тег `master`.
-3. VM получает собственный короткоживущий IAM-токен через metadata service и
-   скачивает `master`.
+3. VM анонимно скачивает публичный `master` из GHCR.
 4. Из скачанного образа извлекаются manifest, planner config и deployment scripts;
    для Compose фиксируется immutable digest.
 5. Старые API и worker останавливаются, миграции выполняются entrypoint API,
@@ -58,21 +63,18 @@ Unit-файлы и конфигурация Nginx находятся в [deploym
    миграция БД несовместима со старым кодом, автоматический rollback приложения
    может быть невозможен; такие изменения требуют отдельного плана миграции.
 
-Одновременные деплои запрещены GitHub concurrency и двумя `flock` на VM. Образы, которые
-не используются больше семи дней, очищаются с локального диска VM. Для Registry
-подготовлена выключенная lifecycle policy, которая хранит последние пять версий.
-Перед включением выполнен dry run без кандидатов на удаление. Включение
-`HARD_DELETE` требует отдельного решения о глубине rollback-истории.
+Одновременные деплои запрещены GitHub concurrency и двумя `flock` на VM. Образы,
+которые не используются больше семи дней, очищаются с локального диска VM.
+Удаление старых версий GHCR требует отдельного решения о глубине rollback-истории.
 
-Environment `production` используется для формирования ограниченного OIDC subject,
-но secrets и variables в нём не нужны. Облачные идентификаторы и публичный адрес
-не являются секретами и закреплены в workflow. При замене VM нужно обновить
-`VM_HOST`, переустановить systemd timer и перенести постоянный каталог.
+Environment `production` используется как граница production job, но secrets и
+variables в нём не нужны. Публичный адрес VM закреплён в workflow. При замене VM
+нужно обновить `VM_HOST`, переустановить systemd timer и перенести постоянный каталог.
 
 ## Дополнительные скрапер-ноды
 
 Production VM обслуживает API и worker. Скрапер-ноды скачивают тот же образ
-`ubas-backend:master` по таймеру через аккаунт VM с доступом на pull. Ручной
+`ghcr.io/ubas-kurgandev/backend:master` анонимно по таймеру. Ручной
 workflow **Manage production scraper nodes** создаёт и масштабирует VM в
 подготовленной приватной подсети. Для Terraform он использует отдельный
 OIDC-аккаунт и временные ключи Object Storage.

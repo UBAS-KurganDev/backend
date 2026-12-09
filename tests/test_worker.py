@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from ubas_backend.query_manager.ports import ClaimedQuery, QueryRepository
 from ubas_backend.query_manager.worker import QueryWorker
+from ubas_backend.routing.diagnostics import SearchProgress
 from ubas_backend.routing.policy import InvalidRouteRequest
 from ubas_backend.routing.schemas import PlanResult, RouteRequest
 
@@ -80,7 +81,7 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_lost_lease_cancels_planning_and_does_not_write(self) -> None:
         cancelled = asyncio.Event()
 
-        async def plan(_request: RouteRequest) -> PlanResult:
+        async def plan(_request: RouteRequest, *, progress=None) -> PlanResult:
             try:
                 await asyncio.Event().wait()
             finally:
@@ -97,7 +98,7 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_heartbeat_cancels_planning(self) -> None:
         cancelled = asyncio.Event()
 
-        async def plan(_request: RouteRequest) -> PlanResult:
+        async def plan(_request: RouteRequest, *, progress=None) -> PlanResult:
             try:
                 await asyncio.Event().wait()
             finally:
@@ -125,11 +126,23 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.repo.fail.call_args.args[2].code, "search_incomplete")
         self.assertIsNone(self.repo.fail.call_args.args[-1])
 
+    async def test_partial_search_with_routes_is_not_published(self) -> None:
+        self.planner.plan.return_value = empty_result().model_copy(
+            update={
+                "routes": (object(),),
+                "complete": False,
+                "warnings": ("incomplete_provider",),
+            }
+        )
+        await self.worker._execute(claimed_query())
+        self.repo.complete.assert_not_called()
+        self.assertEqual(self.repo.fail.call_args.args[2].code, "search_incomplete")
+
     async def test_shutdown_cancels_work_before_releasing(self) -> None:
         started = asyncio.Event()
         cancelled = asyncio.Event()
 
-        async def plan(_request: RouteRequest) -> PlanResult:
+        async def plan(_request: RouteRequest, *, progress=None) -> PlanResult:
             started.set()
             try:
                 await asyncio.Event().wait()
@@ -148,6 +161,30 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await task
         self.repo.release.assert_awaited_once()
+
+    async def test_planner_progress_is_persisted_with_current_lease(self) -> None:
+        snapshot = SearchProgress(
+            phase="tickets",
+            queries_planned=425,
+            queries_started=16,
+            queries_finished=8,
+            queries_active=8,
+            queries_failed=1,
+            offers_received=120,
+        )
+
+        async def plan(_request: RouteRequest, *, progress) -> PlanResult:
+            await progress(snapshot)
+            return empty_result()
+
+        claim = claimed_query()
+        self.planner.plan.side_effect = plan
+        self.repo.update_progress.return_value = True
+        await self.worker._execute(claim)
+        saved = self.repo.update_progress.call_args.args
+        self.assertEqual(saved[:2], (claim.query_id, claim.lease_token))
+        self.assertEqual(saved[2].queries_planned, 425)
+        self.assertEqual(saved[2].queries_active, 8)
 
     async def test_failed_result_write_does_not_kill_slot(self) -> None:
         recovered = asyncio.Event()

@@ -8,6 +8,8 @@ x-database-environment: &database-environment
 x-application: &application
   build:
     context: .
+    args:
+      UBAS_AGENT_HEADLESS: ${UBAS_AGENT_HEADLESS:-true}
   image: ${UBAS_IMAGE:-ubas-backend:local}
   init: true
   restart: unless-stopped
@@ -28,6 +30,8 @@ services:
   postgres:
     image: postgres:18-bookworm
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
     environment: *database-environment
     volumes:
       - postgres_data:/var/lib/postgresql
@@ -76,11 +80,13 @@ services:
       <<: *application-environment
       UBAS_FLIGHT_PROVIDER_FACTORY: ${UBAS_FLIGHT_PROVIDER_FACTORY:-}
       UBAS_AGENT_HEADLESS: ${UBAS_AGENT_HEADLESS:-true}
+      UBAS_AGENT_TRANSPORT: ${UBAS_AGENT_TRANSPORT:-http}
       UBAS_AGENT_TOPOLOGY_SNAPSHOT_PATH: ${UBAS_AGENT_TOPOLOGY_SNAPSHOT_PATH:-}
       UBAS_AGENT_REDIS_URL: ${UBAS_AGENT_REDIS_URL:-}
       UBAS_AGENT_CACHE_TTL_SECONDS: ${UBAS_AGENT_CACHE_TTL_SECONDS:-1800}
-      UBAS_AGENT_CACHE_MAX_ENTRIES: ${UBAS_AGENT_CACHE_MAX_ENTRIES:-128}
+      UBAS_AGENT_CACHE_MAX_ENTRIES: ${UBAS_AGENT_CACHE_MAX_ENTRIES:-1024}
       UBAS_AGENT_MAX_CONCURRENCY: ${UBAS_AGENT_MAX_CONCURRENCY:-2}
+      UBAS_AGENT_HTTP_MAX_CONCURRENCY: ${UBAS_AGENT_HTTP_MAX_CONCURRENCY:-8}
       UBAS_AGENT_TIMEOUT_SECONDS: ${UBAS_AGENT_TIMEOUT_SECONDS:-30}
       UBAS_AGENT_MAX_ATTEMPTS: ${UBAS_AGENT_MAX_ATTEMPTS:-3}
       UBAS_AGENT_MAX_RESPONSE_BATCHES: ${UBAS_AGENT_MAX_RESPONSE_BATCHES:-100}

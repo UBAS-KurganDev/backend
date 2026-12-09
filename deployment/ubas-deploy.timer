@@ -1,5 +1,5 @@
 [Unit]
-Description=Check Yandex Cloud Registry for a new UBAS release
+Description=Check GHCR for a new UBAS release
 
 [Timer]
 OnBootSec=30s

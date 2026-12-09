@@ -26,6 +26,13 @@ class FlightProvider(Protocol):
 
 
 @runtime_checkable
+class DepartureTimezones(Protocol):
+    def departure_timezones(self, city: str) -> tuple[str, ...]:
+        """All eligible departure airport zones from local data, or () if unknown."""
+        ...
+
+
+@runtime_checkable
 class AsyncCloseable(Protocol):
     async def aclose(self) -> None: ...
 

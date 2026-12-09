@@ -14,17 +14,6 @@ variable "subnet_id" {
   }
 }
 
-variable "node_service_account_id" {
-  description = "Existing service account with registry pull access for the scraper VMs."
-  type        = string
-  nullable    = false
-
-  validation {
-    condition     = length(trimspace(var.node_service_account_id)) > 0
-    error_message = "node_service_account_id must not be empty."
-  }
-}
-
 variable "node_count" {
   description = "Desired number of scraper VMs."
   type        = number

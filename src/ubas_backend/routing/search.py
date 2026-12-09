@@ -41,6 +41,7 @@ def price_bounds(
     offers: tuple[TicketOffer, ...],
     destination: str,
     costs: CostCalculator,
+    max_segments: int,
 ) -> list[dict[str, Decimal]]:
     """Minimum ticket cost with <= r flight segments, ignoring all times/visas.
 
@@ -48,7 +49,7 @@ def price_bounds(
     consumes all its segments but charges its fare once. Missing prices are zero.
     """
     bounds: list[dict[str, Decimal]] = [{destination: Decimal(0)}]
-    for remaining in range(1, 3):
+    for remaining in range(1, max_segments + 1):
         current = dict(bounds[-1])
         for offer in offers:
             size = len(offer.segments)
@@ -86,16 +87,19 @@ class RouteSearch:
         departures = {
             city: [item[0] for item in items] for city, items in by_city.items()
         }
-        bounds = price_bounds(offers, request.destination, self.builder.costs)
+        max_segments = self.config.max_route_segments
+        bounds = price_bounds(
+            offers, request.destination, self.builder.costs, max_segments
+        )
         prices = [self.builder.costs.ticket_amount(offer) for offer in offers]
         frontier: list[tuple[Decimal, int, Path]] = []
         sequence = count()
         results = CheapestResults()
 
         def push(path: Path) -> bool:
-            if path.segment_count > 2:
+            if path.segment_count > max_segments:
                 return True
-            tail = bounds[2 - path.segment_count].get(path.city)
+            tail = bounds[max_segments - path.segment_count].get(path.city)
             if tail is None:
                 diagnostics.rejected["unreachable_destination"] += 1
                 return True
@@ -151,7 +155,7 @@ class RouteSearch:
                 else:
                     diagnostics.routes_valid += 1
                     results.add(candidate)
-            if path.segment_count == 2:
+            if path.segment_count == max_segments:
                 continue
             items = by_city.get(path.city, [])
             start = bisect_right(departures.get(path.city, []), path.arrival)
@@ -159,7 +163,7 @@ class RouteSearch:
                 _, index = items[offset]
                 offer = offers[index]
                 size = path.segment_count + len(offer.segments)
-                if size <= 2:
+                if size <= max_segments:
                     admitted = push(
                         Path(
                             (*path.indices, index),

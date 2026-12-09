@@ -34,6 +34,18 @@ class SubmitQueryResponse(QueryModel):
     reused: bool
 
 
+class QueryProgress(QueryModel):
+    """Last durable planner snapshot; counters are monotonic within one attempt."""
+
+    phase: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    queries_planned: int = Field(ge=0)
+    queries_started: int = Field(ge=0)
+    queries_finished: int = Field(ge=0)
+    queries_active: int = Field(ge=0)
+    queries_failed: int = Field(ge=0)
+    offers_received: int = Field(ge=0)
+
+
 class GetQueryResponse(QueryModel):
     query_id: UUID
     status: QueryStatus
@@ -42,6 +54,7 @@ class GetQueryResponse(QueryModel):
     attempt: int = Field(ge=0)
     result_available: bool
     failure: QueryFailure | None = None
+    progress: QueryProgress | None = None
 
 
 class QueryResult(QueryModel):

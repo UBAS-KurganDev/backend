@@ -6,7 +6,9 @@ from datetime import UTC, datetime, timedelta
 
 from ubas_backend.routing.config import PlannerConfig
 from ubas_backend.routing.diagnostics import SearchDiagnostics
+from ubas_backend.routing.middle import middle_queries
 from ubas_backend.routing.ports import (
+    DepartureTimezones,
     FlightProvider,
     FlightProviderError,
 )
@@ -24,10 +26,16 @@ def build_queries(
     city_codes: tuple[str, ...],
     config: PlannerConfig,
 ) -> Iterator[FlightQuery]:
-    pairs = [(request.origin, request.destination, 2)]
+    depth = config.max_route_segments
+    pairs = [(request.origin, request.destination, depth)]
     for hub in city_codes:
         if hub not in (request.origin, request.destination):
-            pairs.extend(((request.origin, hub, 1), (hub, request.destination, 1)))
+            pairs.extend(
+                (
+                    (request.origin, hub, depth - 1),
+                    (hub, request.destination, depth - 1),
+                )
+            )
     for origin, destination, max_segments in pairs:
         # Only intermediate departures need conservative timezone padding.
         padding = 0 if origin == request.origin else 2
@@ -42,6 +50,15 @@ def build_queries(
                 currency="RUB",
                 limit=config.max_offers_per_query,
                 max_segments=max_segments,
+                city_search=request.city_search,
+                origin_airports=(
+                    request.origin_airports if origin == request.origin else ()
+                ),
+                destination_airports=(
+                    request.destination_airports
+                    if destination == request.destination
+                    else ()
+                ),
             )
 
 
@@ -91,19 +108,19 @@ class TicketSearch:
         diagnostics: SearchDiagnostics,
         *,
         now: datetime | None = None,
+        selected_hubs: tuple[str, ...] = (),
     ) -> tuple[TicketOffer, ...]:
-        initial = iter(unique_queries(queries))
         # The per-search offer budget remains shared by all dates of a city pair.
         counts: dict[tuple[str, str], int] = {}
         offers: list[TicketOffer] = []
         calls = 0
         stopped = False
 
-        async def consume() -> None:
+        async def consume(batch: Iterator[FlightQuery]) -> None:
             nonlocal calls, stopped
             while not stopped:
                 # No await between claiming a query and reserving its budget.
-                query = next(initial, None)
+                query = next(batch, None)
                 if query is None:
                     return
                 if calls >= self.config.max_provider_queries:
@@ -145,7 +162,27 @@ class TicketSearch:
                     counts[root] = counts.get(root, 0) + 1
                 await asyncio.sleep(0)
 
-        async with asyncio.TaskGroup() as group:
-            for _ in range(self.config.max_concurrent_queries):
-                group.create_task(consume())
+        async def collect_batch(batch: Iterator[FlightQuery]) -> None:
+            async with asyncio.TaskGroup() as group:
+                for _ in range(self.config.max_concurrent_queries):
+                    group.create_task(consume(batch))
+
+        await collect_batch(unique_queries(queries))
+        if (
+            diagnostics.complete
+            and self.config.max_route_segments == 3
+            and len(selected_hubs) >= 2
+        ):
+            await collect_batch(
+                middle_queries(
+                    request,
+                    selected_hubs,
+                    offers,
+                    self.config,
+                    diagnostics,
+                    self.provider
+                    if isinstance(self.provider, DepartureTimezones)
+                    else None,
+                )
+            )
         return tuple(offers)

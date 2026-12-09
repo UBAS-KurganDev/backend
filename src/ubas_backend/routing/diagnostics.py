@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from time import monotonic
@@ -11,6 +12,20 @@ from uuid import uuid4
 
 query_context: ContextVar[str | None] = ContextVar("query_id", default=None)
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class SearchProgress:
+    phase: str
+    queries_planned: int
+    queries_started: int
+    queries_finished: int
+    queries_active: int
+    queries_failed: int
+    offers_received: int
+
+
+type ProgressSink = Callable[[SearchProgress], Awaitable[None]]
 
 
 @dataclass
@@ -26,6 +41,8 @@ class SearchDiagnostics:
     queries_started: int = 0
     queries_finished: int = 0
     queries_failed: int = 0
+    middle_queries_planned: int = 0
+    middle_queries_skipped: int = 0
     queries_cancelled: int = 0
     queries_incomplete: int = 0
     offers_received: int = 0
@@ -44,6 +61,8 @@ class SearchDiagnostics:
                     "phase": self.phase,
                     "elapsed_seconds": round(monotonic() - self.started_at, 3),
                     "queries_planned": self.queries_planned,
+                    "middle_queries_planned": self.middle_queries_planned,
+                    "middle_queries_skipped": self.middle_queries_skipped,
                     "queries_started": self.queries_started,
                     "queries_finished": self.queries_finished,
                     "queries_failed": self.queries_failed,
@@ -63,10 +82,35 @@ class SearchDiagnostics:
             ),
         )
 
-    async def report_progress(self) -> None:
+    def snapshot(self) -> SearchProgress:
+        return SearchProgress(
+            phase=self.phase,
+            queries_planned=self.queries_planned,
+            queries_started=self.queries_started,
+            queries_finished=self.queries_finished,
+            queries_active=max(
+                0,
+                self.queries_started - self.queries_finished - self.queries_cancelled,
+            ),
+            queries_failed=self.queries_failed,
+            offers_received=self.offers_received,
+        )
+
+    async def publish(self, sink: ProgressSink | None) -> None:
+        if sink is None:
+            return
+        try:
+            await sink(self.snapshot())
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Could not persist planner progress")
+
+    async def report_progress(self, sink: ProgressSink | None = None) -> None:
         while True:
-            await asyncio.sleep(10)
             self.log("running")
+            await self.publish(sink)
+            await asyncio.sleep(5)
 
     def partial(self, message: str) -> None:
         self.complete = False
