@@ -136,7 +136,7 @@ JSON через UBAS_PLANNER_CONFIG_PATH одинаков для API и worker:
   "max_candidates": 100000,
   "max_concurrent_queries": 8,
   "query_timeout_seconds": 30,
-  "search_timeout_seconds": 1200
+  "search_timeout_seconds": 2400
 }
 ```
 

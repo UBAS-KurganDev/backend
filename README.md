@@ -56,10 +56,12 @@ uv run --locked --env-file .env python scripts/run_backend_query.py --origin SVX
 ```
 
 Для agent.ru заранее установите Chromium: `uv run --locked playwright install chromium`.
-Параметры `--date-from YYYY-MM-DD --date-to YYYY-MM-DD`, `--timeout 1320`,
-`--startup-timeout 60`, `--port 8001` меняют даты и ожидание/порт. По умолчанию скрипт ждёт до 1320 секунд. Планнер ограничен 1200 секундами,
-worker — 1260 секундами; при обновлении старого .env замените
-UBAS_WORKER_TIMEOUT_SECONDS=300 на 1260 и обновите JSON планнера.
+Параметры `--date-from YYYY-MM-DD --date-to YYYY-MM-DD`, `--timeout 2700`,
+`--startup-timeout 60` и `--port 8001` задают даты, ожидание и порт. По
+умолчанию скрипт ждёт до 45 минут с учётом времени в очереди. Планировщик
+ограничен 40 минутами, worker — 41 минутой. При обновлении локального
+окружения установите `UBAS_WORKER_TIMEOUT_SECONDS=2460` в .env и обновите
+JSON планировщика.
 Ожидание скрипта не увеличивает внутренние бюджеты планнера и worker. Ошибка поиска выводится явно,
 код завершения будет 1; успешная пустая выдача остаётся возможной.
 JSON идёт в stdout, прогресс и журналы — в stderr; для сохранения добавьте
@@ -88,7 +90,7 @@ API нужен каталог с часовыми зонами городов; w
 `UBAS_FLIGHT_PROVIDER_FACTORY=ubas_backend.agent_scraper.provider:create_flight_provider`.
 Скопируйте `config/planner.json` в `./var/planner.json` и укажите
 `UBAS_PLANNER_CONFIG_PATH=./var/planner.json` для API и worker. Актуальный файл
-задаёт 150 секунд на городской запрос и 20 минут на весь поиск.
+задаёт 150 секунд на городской запрос и 40 минут на весь поиск.
 Это подключает скрапер к существующим трём HTTP-ручкам через очередь.
 Реальный каталог городов и топологии нужен отдельно; скрапер его не создаёт.
 Покрытие аэропортов, лимиты и настройка описаны в [инструкции](docs/agent-scraper.md).

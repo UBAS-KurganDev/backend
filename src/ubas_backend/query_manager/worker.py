@@ -36,7 +36,7 @@ class QueryWorker:
         poll_interval: float,
         lease_duration: timedelta,
         retry_delay: timedelta,
-        execution_timeout: float = 1260,
+        execution_timeout: float = 2460,
     ) -> None:
         self._repository = repository
         self._planner = planner

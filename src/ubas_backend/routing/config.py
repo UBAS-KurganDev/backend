@@ -29,7 +29,7 @@ class PlannerConfig(Model):
     max_frontier: int = Field(ge=1, default=200_000)
     max_concurrent_queries: int = Field(ge=1, default=8)
     query_timeout_seconds: float = Field(gt=0, default=30)
-    search_timeout_seconds: float = Field(gt=0, default=1200)
+    search_timeout_seconds: float = Field(gt=0, default=2400)
 
     @model_validator(mode="after")
     def rub_is_identity(self) -> Self:

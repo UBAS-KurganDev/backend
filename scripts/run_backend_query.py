@@ -15,7 +15,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import uvicorn
-from query_route import positive_seconds, submit_query, wait_for_result
+from query_route import (
+    DEFAULT_WAIT_TIMEOUT,
+    positive_seconds,
+    submit_query,
+    wait_for_result,
+)
 
 from ubas_backend import migrate
 from ubas_backend.routing.demo import write_demo_catalog
@@ -39,7 +44,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument(
         "--timeout",
         type=positive_seconds,
-        default=1320,
+        default=DEFAULT_WAIT_TIMEOUT,
         help="Секунды ожидания результата поиска",
     )
     parser.add_argument("--startup-timeout", type=positive_seconds, default=60)
