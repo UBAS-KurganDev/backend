@@ -522,6 +522,31 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await cache.get("unfinished"))
         await cache.aclose()
 
+    async def test_byte_budget_and_expiry_on_unrelated_access(self):
+        value = empty()
+        size = len(value.model_dump_json().encode())
+        cache = ResponseCache(
+            Settings(redis_url=None, cache_ttl_seconds=60, cache_max_bytes=size * 2)
+        )
+        with patch("ubas_backend.agent_scraper.cache.time") as clock:
+            clock.return_value = value.fetched_at.timestamp()
+            await cache.set("one", value)
+            await cache.set("two", value)
+            self.assertEqual(await cache.get("one"), value)
+            await cache.set("three", value)
+            self.assertIsNone(await cache.get("two"))
+
+            large = value.model_copy(
+                update={"data": {**value.data, "extra": "x" * size}}
+            )
+            await cache.set("large", large)
+            self.assertIsNone(await cache.get("large"))
+            self.assertEqual(await cache.get("three"), value)
+
+            clock.return_value += 61
+            self.assertIsNone(await cache.get("unrelated"))
+            self.assertFalse(cache._entries)
+
     async def test_optional_redis_failure_falls_back_to_memory_and_closes(self):
         client = AsyncMock()
         client.get.side_effect = RedisConnectionError("offline")

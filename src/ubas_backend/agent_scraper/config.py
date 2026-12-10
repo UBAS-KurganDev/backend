@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     transport: Literal["browser", "http"] = "browser"
     # Operational cache retention, not a promise that a fare is still available.
     cache_ttl_seconds: int = Field(default=1800, ge=1, le=172800)
+    cache_max_bytes: int = Field(default=32 * 1024 * 1024, ge=0)
     cache_max_entries: int = Field(default=1024, ge=1, le=10000)
     # Browser work is CPU/RAM heavy; HTTP searches may safely use a wider pool.
     max_concurrency: int = Field(default=2, ge=1, le=16)

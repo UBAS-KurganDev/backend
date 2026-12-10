@@ -307,11 +307,14 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_single_date_search_preserves_real_duplicates(self):
         item = offer("same", [segment("AAA", "ZZZ")])
+        duplicate = item.model_copy(deep=True)
 
         class Provider:
             async def search(self, query):
                 return FlightSearchResult(
-                    offers=(item, item) if query.departure_date == START.date() else ()
+                    offers=(item, duplicate)
+                    if query.departure_date == START.date()
+                    else ()
                 )
 
         query = FlightQuery(
@@ -328,7 +331,8 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             diagnostics,
             now=NOW,
         )
-        self.assertEqual(len(result), 2)
+        self.assertEqual(result, (item, duplicate))
+        self.assertIs(result[0].segments[0], result[1].segments[0])
         self.assertTrue(diagnostics.complete)
 
     async def test_cancellation_reaches_all_running_provider_calls(self):
