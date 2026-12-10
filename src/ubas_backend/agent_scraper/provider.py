@@ -229,14 +229,7 @@ def _airport_directory(settings: Settings) -> AirportDirectory | None:
 def create_flight_provider() -> AgentFlightProvider:
     settings = Settings()
     airports = _airport_directory(settings)
-    service: OfferService
-    if settings.transport == "http":
-        # Pure-HTTP transport is in-process; browser nodes are not involved.
-        service = _local_service(settings)
-    else:
-        service = (
-            NodeSearchService(settings)
-            if settings.node_urls
-            else FlightSearchService(settings=settings)
-        )
+    service: OfferService = (
+        NodeSearchService(settings) if settings.node_urls else _local_service(settings)
+    )
     return AgentFlightProvider(service, airports=airports)

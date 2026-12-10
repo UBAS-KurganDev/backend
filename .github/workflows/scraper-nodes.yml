@@ -1,0 +1,120 @@
+name: Manage production scraper nodes
+
+on:
+  workflow_dispatch:
+    inputs:
+      node_count:
+        description: Desired number of scraper VMs (0 through 10, 0 removes all VMs)
+        required: true
+        type: string
+
+concurrency:
+  group: production-scraper-nodes
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  provision:
+    name: Apply scraper infrastructure
+    if: github.ref == 'refs/heads/master'
+    environment: production-scraper-nodes
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: deployment/terraform/scraper-nodes-production
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "0"
+      TF_CLI_CONFIG_FILE: ${{ github.workspace }}/deployment/terraform/scraper-node/terraformrc.yandex
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      TF_STATE_KEY: ${{ vars.TF_STATE_KEY || 'scraper-nodes/production.tfstate' }}
+      TF_VAR_folder_id: ${{ vars.YC_FOLDER_ID }}
+      TF_VAR_subnet_id: ${{ vars.YC_SCRAPER_SUBNET_ID }}
+      TF_VAR_node_allowed_cidrs: ${{ vars.UBAS_SCRAPER_NODE_CIDRS }}
+      TF_VAR_node_count: ${{ inputs.node_count }}
+      YC_INFRA_SERVICE_ACCOUNT_ID: ${{ vars.YC_INFRA_SERVICE_ACCOUNT_ID }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate deployment configuration
+        env:
+          TF_VAR_node_token: ${{ secrets.UBAS_AGENT_NODE_TOKEN }}
+        run: |
+          set -euo pipefail
+          for name in TF_STATE_BUCKET TF_VAR_folder_id TF_VAR_subnet_id \
+            TF_VAR_node_allowed_cidrs YC_INFRA_SERVICE_ACCOUNT_ID; do
+            if [[ -z "${!name}" ]]; then
+              echo "Missing configuration: ${name}" >&2
+              exit 1
+            fi
+          done
+          if [[ ! "${TF_VAR_node_count}" =~ ^([0-9]|10)$ ]]; then
+            echo "node_count must be an integer from 0 to 10" >&2
+            exit 1
+          fi
+          if [[ ! "${TF_VAR_node_token}" =~ ^[A-Za-z0-9_-]{16,128}$ ]]; then
+            echo "Configure UBAS_AGENT_NODE_TOKEN (16–128 letters, digits, underscores or hyphens)" >&2
+            exit 1
+          fi
+
+      - name: Install Terraform
+        run: |
+          set -euo pipefail
+          version=1.10.5
+          archive="$(mktemp)"
+          trap 'rm -f "${archive}"' EXIT
+          curl --fail --silent --show-error --retry 3 --max-time 120 \
+            "https://mirror.yandex.ru/mirrors/releases.hashicorp.com/terraform/${version}/terraform_${version}_linux_amd64.zip" \
+            --output "${archive}"
+          printf '%s  %s\n' 0566a24f5332098b15716ebc394be503f4094acba5ba529bf5eb0698ed5e2a90 "${archive}" \
+            | sha256sum --check
+          mkdir -p "${RUNNER_TEMP}/ubas-terraform"
+          unzip -q "${archive}" -d "${RUNNER_TEMP}/ubas-terraform"
+          echo "${RUNNER_TEMP}/ubas-terraform" >> "${GITHUB_PATH}"
+
+      - name: Exchange GitHub OIDC token for infrastructure IAM token
+        id: infra_auth
+        uses: ./.github/actions/yandex-iam-token
+        with:
+          service_account_id: ${{ env.YC_INFRA_SERVICE_ACCOUNT_ID }}
+          audience: https://github.com/UBAS-KurganDev
+
+      - name: Apply Terraform with temporary credentials
+        env:
+          YC_TOKEN: ${{ steps.infra_auth.outputs.iam_token }}
+          TF_VAR_node_token: ${{ secrets.UBAS_AGENT_NODE_TOKEN }}
+        run: |
+          set -euo pipefail
+          session_name="scraper-nodes-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          credentials="$(curl --fail --silent --show-error --max-time 30 \
+            --header "Authorization: Bearer ${YC_TOKEN}" \
+            --header 'Content-Type: application/json' \
+            --data "$(jq -cn --arg session "${session_name}" '{sessionName: $session, duration: "43200s"}')" \
+            https://iam.api.cloud.yandex.net/iam/aws-compatibility/v1/ephemeralAccessKeys)"
+          AWS_ACCESS_KEY_ID="$(jq -er '.accessKeyId | select(type == "string" and length > 0)' <<< "${credentials}")"
+          AWS_SECRET_ACCESS_KEY="$(jq -er '.secret | select(type == "string" and length > 0)' <<< "${credentials}")"
+          AWS_SESSION_TOKEN="$(jq -er '.sessionToken | select(type == "string" and length > 0)' <<< "${credentials}")"
+          for value in "${AWS_ACCESS_KEY_ID}" "${AWS_SECRET_ACCESS_KEY}" "${AWS_SESSION_TOKEN}"; do
+            echo "::add-mask::${value}"
+          done
+          unset credentials
+          export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+          terraform init -lockfile=readonly \
+            -backend-config="bucket=${TF_STATE_BUCKET}" \
+            -backend-config="key=${TF_STATE_KEY}"
+          terraform apply -lock-timeout=5m -auto-approve
+          {
+            echo '### Private scraper nodes'
+            echo
+            printf '`UBAS_AGENT_NODE_URLS=%s`\n' "$(terraform output -raw worker_node_urls)"
+            echo
+            echo 'Check /healthz from the worker VPC before updating the worker.'
+          } >> "${GITHUB_STEP_SUMMARY}"

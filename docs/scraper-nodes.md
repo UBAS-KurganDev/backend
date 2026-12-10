@@ -9,6 +9,11 @@
 mTLS и распределённого single-flight. Ноды обязаны быть одной версии с worker,
 потому что обмениваются внутренним JSON `CapturedOffers` версии 2.
 
+Если задан `UBAS_AGENT_NODE_URLS`, worker отправляет запросы нодам даже при
+`UBAS_AGENT_TRANSPORT=http`. При пустом списке worker использует локальный
+транспорт. При временной ошибке worker сначала пробует остальные ноды в
+пределах лимита попыток. Разрыв соединения отменяет ожидание на ноде.
+
 ## Схема
 
 ```text
@@ -36,7 +41,7 @@ RoutePlanner
 | Метод и путь | Назначение |
 | --- | --- |
 | `POST /v1/search` | `SearchRequest` -> `CapturedOffers` версии 2 |
-| `GET /healthz` | `{"status":"ok"}` без проверки источника |
+| `GET /healthz` | `{"status":"ok"}` и поле `revision`, если задана версия образа. Доступен без токена и не проверяет источник |
 
 Тело запроса:
 
@@ -118,6 +123,24 @@ uv run --env-file .env ubas-worker
 Ноды слушают `127.0.0.1` по умолчанию. Не выставляйте ручку в интернет без
 TLS, аутентификации и сетевой изоляции. `UBAS_AGENT_NODE_TOKEN` — только общий
 секрет, не авторизация пользователей.
+
+## VM в Yandex Cloud через Terraform
+
+Для прототипа есть отдельный Terraform-модуль
+[deployment/terraform/scraper-node](../deployment/terraform/scraper-node/README.md).
+Одна команда создаёт VPC, subnet, security group, service account, VM и запускает
+контейнер ноды через cloud-init, затем ждёт `/healthz`:
+
+```shell
+./deployment/terraform/scraper-node/apply.sh
+```
+
+`TF_VAR_node_count=2 ./deployment/terraform/scraper-node/apply.sh` поднимает две VM;
+`terraform output -raw worker_env` печатает значения `UBAS_AGENT_NODE_*`.
+Модуль создаёт отдельную инфраструктуру и не меняет production VM `ubas-backend`.
+По умолчанию порт ноды открыт в интернет и защищён сгенерированным токеном;
+ограничьте `node_allowed_cidrs` сетью worker'а. Токен хранится в Terraform state
+и в metadata VM, поэтому state нельзя коммитить.
 
 ## Замер скорости
 

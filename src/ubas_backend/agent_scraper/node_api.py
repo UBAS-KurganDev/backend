@@ -1,6 +1,7 @@
 """Internal HTTP server that runs one scraper node per process."""
 
 import argparse
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -18,6 +19,11 @@ from ubas_backend.agent_scraper.service import FlightSearchService
 from ubas_backend.routing.ports import FlightProviderError
 
 logger = logging.getLogger(__name__)
+
+
+async def _wait_for_disconnect(request: Request) -> None:
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
 
 
 def create_node_app(
@@ -53,7 +59,10 @@ def create_node_app(
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
-        return {"status": "ok"}
+        health = {"status": "ok"}
+        if node_settings.node_revision:
+            health["revision"] = node_settings.node_revision
+        return health
 
     @app.post(SEARCH_PATH, response_model=CapturedOffers)
     async def search(
@@ -62,14 +71,27 @@ def create_node_app(
         _: Annotated[None, Depends(authorize)] = None,
     ) -> CapturedOffers:
         active = cast("OfferService", http_request.app.state.service)
+        search_task = asyncio.create_task(active.get_offers(body))
+        disconnect = asyncio.create_task(_wait_for_disconnect(http_request))
         try:
-            return await active.get_offers(body)
+            done, _pending = await asyncio.wait(
+                (search_task, disconnect), return_when=asyncio.FIRST_COMPLETED
+            )
+            if search_task in done:
+                return search_task.result()
+            disconnect.result()
+            raise HTTPException(status_code=499, detail="agent_client_disconnected")
         except TransientScrapeError as error:
             # The coordinator may retry the same pair on another node.
             raise HTTPException(status_code=503, detail=str(error)) from error
         except FlightProviderError as error:
             # Source rejected this pair/date; retrying cannot change that.
             raise HTTPException(status_code=422, detail=str(error)) from error
+
+        finally:
+            search_task.cancel()
+            disconnect.cancel()
+            await asyncio.gather(search_task, disconnect, return_exceptions=True)
 
     return app
 

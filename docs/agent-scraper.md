@@ -5,7 +5,7 @@
 фронтенда agent.ru и при сетевой ошибке или изменении схемы автоматически
 переходит на Playwright. `UBAS_AGENT_TRANSPORT=browser` оставляет только браузер.
 Прототип с N HTTP-нодами описан в
-[scraper-nodes.md](scraper-nodes.md); он применяется только к browser-транспорту.
+[scraper-nodes.md](scraper-nodes.md).
 Основное FastAPI-приложение не
 запускает браузер, если встроенный worker отключён; отдельный процесс
 `ubas-scraper-node` запускает его только при явном старте. Подключение остаётся
@@ -75,7 +75,7 @@ uv run --env-file .env python -m ubas_backend.agent_scraper --origin SVX --desti
 
 ## Ноды
 
-При `UBAS_AGENT_TRANSPORT=browser` переменная `UBAS_AGENT_NODE_URLS` включает
+Непустая переменная `UBAS_AGENT_NODE_URLS` включает
 распределённый режим: worker раскладывает пары
 аэропортов одного города по независимым HTTP-нодам. Каждая нода запускается
 командой `ubas-scraper-node` и держит собственный браузерный пул. Пустое значение

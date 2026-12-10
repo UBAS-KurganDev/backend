@@ -67,15 +67,14 @@ class NodePool:
         self._max_attempts = settings.node_max_attempts
         self._closed = False
 
-    def _pick(self) -> int:
+    def _pick(self, tried: set[int]) -> int:
         # The event loop is single-threaded; counters change only at await points.
         # Ties rotate so retries do not always return to the node that just failed.
         count = len(self._clients)
-        offset = min(
-            range(count),
-            key=lambda item: self._inflight[(self._cursor + item) % count],
+        order = ((self._cursor + offset) % count for offset in range(count))
+        index = min(
+            (i for i in order if i not in tried), key=self._inflight.__getitem__
         )
-        index = (self._cursor + offset) % count
         self._cursor = (index + 1) % count
         self._inflight[index] += 1
         return index
@@ -106,8 +105,12 @@ class NodePool:
         del settings  # The node keeps its own browser settings; dispatch is local.
         failure: BaseException | None = None
         code = "agent_node_unavailable"
+        tried: set[int] = set()
         for attempt in range(1, self._max_attempts + 1):
-            index = self._pick()
+            if len(tried) == len(self._clients):
+                tried.clear()
+            index = self._pick(tried)
+            tried.add(index)
             try:
                 return await self._post(index, request)
             except httpx.TransportError as error:

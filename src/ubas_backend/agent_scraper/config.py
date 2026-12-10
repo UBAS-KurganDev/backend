@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     node_timeout_seconds: float = Field(default=150, gt=0, le=600)
     node_max_attempts: int = Field(default=2, ge=1, le=5)
     node_token: SecretStr | None = None
+    node_revision: str = ""
     node_host: str = "127.0.0.1"
     node_port: int = Field(default=8101, ge=1, le=65535)
 

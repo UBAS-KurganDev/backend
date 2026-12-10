@@ -1,0 +1,76 @@
+name: Yandex IAM token
+description: Exchange a GitHub OIDC token for a Yandex Cloud IAM token.
+
+inputs:
+  service_account_id:
+    description: Yandex Cloud service account ID used as the token audience.
+    required: true
+  audience:
+    description: GitHub OIDC audience.
+    required: true
+
+outputs:
+  iam_token:
+    description: Short-lived Yandex Cloud IAM token.
+    value: ${{ steps.exchange.outputs.iam_token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Exchange OIDC token
+      id: exchange
+      shell: bash
+      env:
+        YC_SERVICE_ACCOUNT_ID: ${{ inputs.service_account_id }}
+        YC_OIDC_AUDIENCE: ${{ inputs.audience }}
+      run: |
+        set -euo pipefail
+
+        oidc_audience="$(jq -nr --arg audience "${YC_OIDC_AUDIENCE}" '$audience | @uri')"
+        oidc_response="$({
+          curl --fail --silent --show-error --max-time 30 \
+            --header "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${oidc_audience}"
+        })"
+        oidc_token="$(jq -er '.value | select(type == "string" and length > 0)' <<<"${oidc_response}")"
+        echo "::add-mask::${oidc_token}"
+        OIDC_TOKEN="${oidc_token}" python - <<'PY'
+        import base64
+        import json
+        import os
+
+        payload = os.environ["OIDC_TOKEN"].split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(payload))
+        visible = {key: claims.get(key) for key in ("iss", "aud", "sub")}
+        print("GitHub OIDC claims:", json.dumps(visible, sort_keys=True))
+        PY
+
+        iam_response_file="$(mktemp)"
+        trap 'rm -f "${iam_response_file}"' EXIT
+        iam_status="$({
+          curl --silent --show-error --max-time 30 \
+            --output "${iam_response_file}" \
+            --write-out '%{http_code}' \
+            --request POST \
+            --header 'Content-Type: application/x-www-form-urlencoded' \
+            --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange' \
+            --data-urlencode 'requested_token_type=urn:ietf:params:oauth:token-type:access_token' \
+            --data-urlencode "audience=${YC_SERVICE_ACCOUNT_ID}" \
+            --data-urlencode "subject_token=${oidc_token}" \
+            --data-urlencode 'subject_token_type=urn:ietf:params:oauth:token-type:id_token' \
+            https://auth.yandex.cloud/oauth/token
+        })"
+        if [[ "${iam_status}" != "200" ]]; then
+          error_message="$({
+            jq --compact-output \
+              '{error, error_description}' \
+              "${iam_response_file}"
+          } 2>/dev/null || printf '%s' 'unparseable response')"
+          echo "Yandex IAM token exchange failed (HTTP ${iam_status}): ${error_message}" >&2
+          exit 1
+        fi
+        iam_response="$(<"${iam_response_file}")"
+        iam_token="$(jq -er '.access_token | select(type == "string" and length > 0)' <<<"${iam_response}")"
+        echo "::add-mask::${iam_token}"
+        printf 'iam_token=%s\n' "${iam_token}" >>"${GITHUB_OUTPUT}"

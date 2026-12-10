@@ -70,3 +70,15 @@ Production release фиксирует HTTP-пул в восемь запросо
 Environment `production` используется как граница production job, но secrets и
 variables в нём не нужны. Публичный адрес VM закреплён в workflow. При замене VM
 нужно обновить `VM_HOST`, переустановить systemd timer и перенести постоянный каталог.
+
+## Дополнительные скрапер-ноды
+
+Production VM обслуживает API и worker. Скрапер-ноды скачивают тот же образ
+`ghcr.io/ubas-kurgandev/backend:master` анонимно по таймеру. Ручной
+workflow **Manage production scraper nodes** создаёт и масштабирует VM в
+подготовленной приватной подсети. Для Terraform он использует отдельный
+OIDC-аккаунт и временные ключи Object Storage.
+
+Настройка сети, прав и worker описана в
+[production-скрапер-нодах](../deployment/terraform/scraper-nodes-production/README.md).
+Контракт нод и локальный запуск описаны в [scraper-nodes.md](scraper-nodes.md).

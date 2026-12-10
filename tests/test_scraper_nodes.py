@@ -111,6 +111,73 @@ class NodeAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(CapturedOffers.model_validate(response.json()).fetched_at, NOW)
         self.assertEqual(service.calls, [request()])
 
+    async def test_disconnect_cancels_active_search(self):
+        started = asyncio.Event()
+        stopped = asyncio.Event()
+
+        class Service:
+            async def get_offers(self, body: SearchRequest) -> CapturedOffers:
+                started.set()
+                try:
+                    await asyncio.Future()
+                finally:
+                    stopped.set()
+
+            async def aclose(self) -> None:
+                pass
+
+        body_sent = False
+
+        async def receive():
+            nonlocal body_sent
+            if body_sent:
+                await started.wait()
+                return {"type": "http.disconnect"}
+            body_sent = True
+            return {
+                "type": "http.request",
+                "body": request().model_dump_json().encode(),
+            }
+
+        messages = []
+
+        async def send(message):
+            messages.append(message)
+
+        app = create_node_app(node_settings(), Service())
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/v1/search",
+            "query_string": b"",
+            "headers": [(b"content-type", b"application/json")],
+        }
+        async with app.router.lifespan_context(app), asyncio.timeout(2):
+            await app(scope, receive, send)
+        self.assertTrue(stopped.is_set())
+        self.assertEqual(messages[0]["status"], 499)
+
+    async def test_health_reports_deployed_revision(self):
+        class Service:
+            async def get_offers(self, body: SearchRequest) -> CapturedOffers:
+                return captured()
+
+            async def aclose(self) -> None:
+                pass
+
+        app = create_node_app(
+            node_settings(node_revision="0123456789abcdef"), Service()
+        )
+        async with (
+            app.router.lifespan_context(app),
+            await self.client(app) as client,
+        ):
+            health = await client.get("/healthz")
+        self.assertEqual(
+            health.json(),
+            {"status": "ok", "revision": "0123456789abcdef"},
+        )
+
     async def test_source_errors_have_stable_statuses(self):
         class Service:
             def __init__(self, error: Exception) -> None:
@@ -209,6 +276,8 @@ class NodePoolTests(unittest.IsolatedAsyncioTestCase):
 
         settings = node_settings()
         pool = NodePool(settings, transport=mock_transport(handler))
+        # Simulate another outstanding request on the healthy node.
+        pool._inflight[1] = 1
         try:
             result = await pool.scrape(request(), settings)
         finally:
@@ -319,7 +388,10 @@ class FactoryTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.dict(
             os.environ,
-            {"UBAS_AGENT_NODE_URLS": ("http://127.0.0.1:8101,http://127.0.0.1:8102")},
+            {
+                "UBAS_AGENT_TRANSPORT": "http",
+                "UBAS_AGENT_NODE_URLS": "http://127.0.0.1:8101,http://127.0.0.1:8102",
+            },
         ):
             distributed = create_flight_provider()
             try:
