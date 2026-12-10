@@ -97,7 +97,7 @@ jobs:
           credentials="$(curl --fail --silent --show-error --max-time 30 \
             --header "Authorization: Bearer ${YC_TOKEN}" \
             --header 'Content-Type: application/json' \
-            --data "$(jq -cn --arg session "${session_name}" '{sessionName: $session, duration: "3600s"}')" \
+            --data "$(jq -cn --arg session "${session_name}" '{sessionName: $session, duration: "43200s"}')" \
             https://iam.api.cloud.yandex.net/iam/aws-compatibility/v1/ephemeralAccessKeys)"
           AWS_ACCESS_KEY_ID="$(jq -er '.accessKeyId | select(type == "string" and length > 0)' <<< "${credentials}")"
           AWS_SECRET_ACCESS_KEY="$(jq -er '.secret | select(type == "string" and length > 0)' <<< "${credentials}")"

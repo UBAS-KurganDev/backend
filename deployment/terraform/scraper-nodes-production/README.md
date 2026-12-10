@@ -8,7 +8,7 @@ backend.
 [Manage production scraper nodes](../../../.github/workflows/scraper-nodes.yml)
 запускается вручную на `master`. Workflow создаёт, заменяет и масштабирует VM и
 управляет их группой безопасности. Он получает короткоживущий IAM-токен через OIDC
-и выпускает временный S3-ключ для Terraform state. `YC_TOKEN`,
+и при каждом запуске выпускает S3-ключ для Terraform state сроком на 12 часов. `YC_TOKEN`,
 `TF_STATE_ACCESS_KEY` и `TF_STATE_SECRET_KEY` в GitHub Secrets не требуются.
 
 ## 1. Подсеть и выход в интернет
