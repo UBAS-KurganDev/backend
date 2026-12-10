@@ -98,7 +98,7 @@ variable "disk_size_gb" {
 variable "disk_type" {
   description = "Boot disk type: network-ssd or network-hdd."
   type        = string
-  default     = "network-ssd"
+  default     = "network-hdd"
 }
 
 variable "preemptible" {
