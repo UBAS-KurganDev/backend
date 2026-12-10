@@ -154,7 +154,7 @@ class QueryWorker:
                     )
                 finally:
                     query_context.reset(token)
-                if not result.complete:
+                if not result.complete and not result.routes:
                     raise IncompleteSearchError(result.warnings)
         except InvalidRouteRequest as error:
             await self._repository.fail(

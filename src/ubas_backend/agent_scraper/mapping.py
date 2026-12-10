@@ -76,7 +76,7 @@ def _is_economy_ticket(flights: list[dict[str, Any]]) -> bool:
         for value in (flight.get("service_class"),)
     }
     # A mixed-cabin ticket is outside the economy scope as a whole.
-    if cabins.intersection({"бизнес", "business"}):
+    if cabins.intersection({"бизнес", "business", "премиум эконом", "premium economy"}):
         return False
     if not cabins.issubset({"эконом", "economy"}):
         raise MappingFailure("unsupported_cabin")

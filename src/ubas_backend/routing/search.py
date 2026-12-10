@@ -129,10 +129,10 @@ class RouteSearch:
                 push(Path((index,), (offer,), len(offer.segments), prices[index]))
             if index % 64 == 0:
                 await asyncio.sleep(0)
-            if not diagnostics.complete:
+            if not diagnostics.within_budget:
                 break
         nodes = 0
-        while frontier and diagnostics.complete:
+        while frontier and diagnostics.within_budget:
             lower, _, path = heapq.heappop(frontier)
             if lower > results.threshold:
                 diagnostics.rejected["price_bound"] += 1 + len(frontier)
