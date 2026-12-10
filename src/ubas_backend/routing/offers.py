@@ -15,6 +15,7 @@ from ubas_backend.routing.ports import (
 from ubas_backend.routing.schemas import (
     FlightQuery,
     FlightSearchResult,
+    FlightSegment,
     RouteRequest,
     TicketOffer,
 )
@@ -70,6 +71,21 @@ def unique_queries(queries: Iterable[FlightQuery]) -> Iterator[FlightQuery]:
             yield query
 
 
+def _share_segment(
+    segment: FlightSegment, segments: dict[FlightSegment, FlightSegment]
+) -> FlightSegment:
+    shared = segments.setdefault(segment, segment)
+    # Equal instants can have different local representations in provider output.
+    if shared is segment or (
+        shared.departure_at.tzinfo == segment.departure_at.tzinfo
+        and shared.arrival_at.tzinfo == segment.arrival_at.tzinfo
+        and shared.departure_at.fold == segment.departure_at.fold
+        and shared.arrival_at.fold == segment.arrival_at.fold
+    ):
+        return shared
+    return segment
+
+
 class TicketSearch:
     def __init__(self, provider: FlightProvider, config: PlannerConfig) -> None:
         self.provider = provider
@@ -113,6 +129,7 @@ class TicketSearch:
         # The per-search offer budget remains shared by all dates of a city pair.
         counts: dict[tuple[str, str], int] = {}
         offers: list[TicketOffer] = []
+        segments: dict[FlightSegment, FlightSegment] = {}
         calls = 0
         stopped = False
 
@@ -157,6 +174,14 @@ class TicketSearch:
                         stopped = True
                         return
                     # Keep all distinct response occurrences, even identical offers.
+                    shared = tuple(
+                        _share_segment(segment, segments) for segment in offer.segments
+                    )
+                    if any(
+                        old is not new
+                        for old, new in zip(offer.segments, shared, strict=True)
+                    ):
+                        offer = offer.model_copy(update={"segments": shared})
                     offers.append(offer)
                     diagnostics.offers_accepted += 1
                     counts[root] = counts.get(root, 0) + 1
