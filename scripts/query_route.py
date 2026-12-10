@@ -10,6 +10,8 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import UUID, uuid4
 
+DEFAULT_WAIT_TIMEOUT = 2700
+
 
 def positive_seconds(value: str) -> float:
     seconds = float(value)
@@ -33,7 +35,9 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument(
         "--query-id", type=UUID, help="Продолжить ожидание прежнего запроса"
     )
-    parser.add_argument("--timeout", type=positive_seconds, default=600)
+    parser.add_argument(
+        "--timeout", type=positive_seconds, default=DEFAULT_WAIT_TIMEOUT
+    )
     parser.add_argument("--poll-interval", type=positive_seconds, default=2)
     return parser.parse_args()
 
