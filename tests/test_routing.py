@@ -67,6 +67,34 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         legacy = await plan(tickets, config=PlannerConfig(max_route_segments=2))
         self.assertEqual(legacy.routes, ())
 
+    async def test_requested_mode_controls_both_separate_and_through_tickets(self):
+        parts = [
+            segment("AAA", "BBB", 0),
+            segment("BBB", "CCC", 3),
+            segment("CCC", "ZZZ", 6),
+        ]
+        tickets = [
+            offer("direct", [segment("AAA", "ZZZ")]),
+            offer("one", [segment("AAA", "BBB"), segment("BBB", "ZZZ", 3)]),
+            offer("two", parts),
+            *(offer(i, [part]) for i, part in enumerate(parts)),
+        ]
+        request = REQUEST.model_copy(
+            update={"date_to": START.date() + timedelta(days=4)}
+        )
+        one = await plan(
+            tickets, request=request.model_copy(update={"max_transfers": 1})
+        )
+        self.assertEqual({len(r.route.stopovers) for r in one.routes}, {0, 1})
+        self.assertEqual(one.search_scope.max_route_segments, 2)
+        two = await plan(
+            tickets,
+            request=request.model_copy(update={"max_transfers": 2}),
+            config=PlannerConfig(max_route_segments=2),
+        )
+        self.assertEqual({len(r.route.stopovers) for r in two.routes}, {0, 1, 2})
+        self.assertEqual(two.search_scope.max_route_segments, 3)
+
     async def test_three_stops_are_excluded(self):
         cities = ("AAA", "BBB", "CCC", "DDD", "ZZZ")
         tickets = [

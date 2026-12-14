@@ -3,7 +3,7 @@
 import asyncio
 import os
 import unittest
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, make_url, select, update
 from test_worker import claimed_query, empty_result
@@ -13,12 +13,16 @@ from ubas_backend.migrate import migrate_connection
 from ubas_backend.query_manager.models import IdempotencyKeyRow, RouteQueryRow
 from ubas_backend.query_manager.ports import IdempotencyConflictError
 from ubas_backend.query_manager.repository import PostgresQueryRepository
+from ubas_backend.query_manager.rollback import prepare_legacy_rollback
 from ubas_backend.query_manager.schemas import (
     QueryFailure,
     QueryProgress,
     QueryResult,
     SubmitQueryRequest,
 )
+from ubas_backend.query_manager.service import QueryManager
+from ubas_backend.routing.config import PlannerConfig, SearchDateLimits
+from ubas_backend.routing.policy import InvalidRouteRequest, RequestPolicy
 
 TEST_DATABASE_URL = os.getenv("UBAS_TEST_DATABASE_URL")
 
@@ -155,6 +159,68 @@ class PostgresTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual((await repo.get(response.query_id)).status, "failed")
         self.assertIsNone(await self.repo.claim_next())
+
+    async def test_window_limit_survives_restart_with_a_smaller_limit(self):
+        start = datetime.now(UTC).date() + timedelta(days=2)
+        request = SubmitQueryRequest(
+            request=self.request.model_copy(
+                update={
+                    "date_from": start,
+                    "date_to": start + timedelta(days=4),
+                    "max_transfers": 2,
+                }
+            )
+        )
+        manager = QueryManager(self.repo, RequestPolicy(PlannerConfig()))
+        await manager.submit_query(request)
+        reduced = RequestPolicy(
+            PlannerConfig(search_date_limits=SearchDateLimits(two_transfers_max_days=3))
+        )
+        with self.assertRaises(InvalidRouteRequest):
+            await QueryManager(self.repo, reduced).submit_query(request)
+        claim = await self.repo.claim_next()
+        self.assertEqual(claim.request.accepted_window_days, 5)
+        reduced.validate(claim.request)
+
+    async def test_legacy_rollback_keeps_legacy_jobs_claimable(self):
+        one = SubmitQueryRequest(
+            request=self.request.model_copy(
+                update={"max_transfers": 1, "accepted_window_days": 15}
+            )
+        )
+        finished = await self.repo.submit(one)
+        finished_claim = await self.repo.claim_next()
+        await self.repo.complete(
+            finished_claim.query_id,
+            finished_claim.lease_token,
+            QueryResult(query_id=finished_claim.query_id, result=empty_result()),
+        )
+        running = await self.repo.submit(one)
+        await self.repo.claim_next()
+        waiting = await self.repo.submit(
+            SubmitQueryRequest(
+                request=self.request.model_copy(update={"max_transfers": 2})
+            )
+        )
+        legacy = await self.repo.submit(SubmitQueryRequest(request=self.request))
+        async with self.sessions.begin() as session:
+            row = await session.get(RouteQueryRow, legacy.query_id)
+            self.assertNotIn("max_transfers", row.request_json)
+            self.assertNotIn("accepted_window_days", row.request_json)
+            row.request_json = {**row.request_json, "max_transfers": None}
+
+        await prepare_legacy_rollback(self.engine)
+        await prepare_legacy_rollback(self.engine)
+
+        for query in (running, waiting):
+            metadata = await self.repo.get(query.query_id)
+            self.assertEqual(metadata.status, "failed")
+            self.assertEqual(metadata.failure.code, "release_rollback")
+        self.assertEqual((await self.repo.get(finished.query_id)).status, "completed")
+        async with self.sessions() as session:
+            row = await session.get(RouteQueryRow, legacy.query_id)
+            self.assertNotIn("max_transfers", row.request_json)
+        self.assertEqual((await self.repo.claim_next()).query_id, legacy.query_id)
 
     async def test_finishing_and_resubmitting_does_not_fail(self):
         async def submit_many():

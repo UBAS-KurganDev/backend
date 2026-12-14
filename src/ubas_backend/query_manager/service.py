@@ -9,6 +9,7 @@ from ubas_backend.query_manager.schemas import (
     SubmitQueryRequest,
     SubmitQueryResponse,
 )
+from ubas_backend.routing.config import SearchDateLimits
 from ubas_backend.routing.policy import InvalidRouteRequest, RequestPolicy
 from ubas_backend.routing.ports import CityGeography
 
@@ -24,13 +25,27 @@ class QueryManager:
         self._policy = policy
         self._geography = geography
 
+    @property
+    def search_date_limits(self) -> SearchDateLimits:
+        return self._policy.config.search_date_limits
+
     async def submit_query(self, request: SubmitQueryRequest) -> SubmitQueryResponse:
-        self._policy.validate(request.request)
+        route = request.request
+        if route.max_transfers is not None:
+            route = route.model_copy(
+                update={
+                    "accepted_window_days": self._policy.window_days(
+                        route.max_transfers
+                    )
+                }
+            )
+            request = request.model_copy(update={"request": route})
+        self._policy.validate(route)
         if self._geography is not None:
-            zone = await self._geography.timezone(request.request.origin)
+            zone = await self._geography.timezone(route.origin)
             if zone is None:
                 raise InvalidRouteRequest("Unknown origin city timezone.")
-            self._policy.validate(request.request, origin_timezone=zone)
+            self._policy.validate(route, origin_timezone=zone)
         return await self._repository.submit(request)
 
     async def get_query(self, query_id: UUID) -> GetQueryResponse:

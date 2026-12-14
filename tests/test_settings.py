@@ -30,6 +30,16 @@ class OptionalPathTests(unittest.TestCase):
             ):
                 self.assertEqual(load_planner_config().query_timeout_seconds, 150)
 
+    def test_search_date_limits_are_configured_from_environment(self):
+        env = {
+            "UBAS_SEARCH_MAX_DAYS_ONE_TRANSFER": "11",
+            "UBAS_SEARCH_MAX_DAYS_TWO_TRANSFERS": "4",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            limits = load_planner_config().search_date_limits
+        self.assertEqual(limits.one_transfer_max_days, 11)
+        self.assertEqual(limits.two_transfers_max_days, 4)
+
     def test_missing_configured_planner_file_is_an_error(self):
         with (
             TemporaryDirectory() as directory,

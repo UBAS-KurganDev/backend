@@ -201,13 +201,20 @@ docker compose --profile worker up --build -d
   "origin": "MOW",
   "destination": "TYO",
   "date_from": "2027-06-01",
-  "date_to": "2027-06-30"
+  "date_to": "2027-06-15",
+  "max_transfers": 1
 }
 ```
 
 POST /api/v1/queries возвращает 202 с query_id. Клиент ждёт завершения через
 GET /api/v1/queries/{id}, затем запрашивает /{id}/result.
 Карточки появляются только после завершения всего поиска.
+
+В режиме `max_transfers=1` окно по умолчанию составляет 15 календарных дней
+включительно, в режиме `max_transfers=2` — 5 дней. Оба режима включают прямые
+рейсы. Сервис отдаёт действующие лимиты через `GET /api/v1/queries/date-limits`.
+Задайте `UBAS_SEARCH_MAX_DAYS_ONE_TRANSFER` и `UBAS_SEARCH_MAX_DAYS_TWO_TRANSFERS`
+в окружении API и worker, чтобы изменить лимиты.
 Статус содержит `progress` с фазой и счётчиками обращений к источнику; snapshot
 обновляется примерно раз в пять секунд и может быть `null` сразу после постановки.
 При сбое билетного источника найденные маршруты возвращаются с complete=false. Пустая неполная выдача и исчерпание бюджета планировщика дают failed/search_incomplete.

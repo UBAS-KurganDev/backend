@@ -87,7 +87,7 @@ class RouteSearch:
         departures = {
             city: [item[0] for item in items] for city, items in by_city.items()
         }
-        max_segments = self.config.max_route_segments
+        max_segments = self.config.max_segments_for(request)
         bounds = price_bounds(
             offers, request.destination, self.builder.costs, max_segments
         )

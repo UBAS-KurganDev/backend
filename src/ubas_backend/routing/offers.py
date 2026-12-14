@@ -27,7 +27,7 @@ def build_queries(
     city_codes: tuple[str, ...],
     config: PlannerConfig,
 ) -> Iterator[FlightQuery]:
-    depth = config.max_route_segments
+    depth = config.max_segments_for(request)
     pairs = [(request.origin, request.destination, depth)]
     for hub in city_codes:
         if hub not in (request.origin, request.destination):
@@ -196,7 +196,7 @@ class TicketSearch:
         await collect_batch(unique_queries(queries))
         if (
             diagnostics.within_budget
-            and self.config.max_route_segments == 3
+            and self.config.max_segments_for(request) == 3
             and len(selected_hubs) >= 2
         ):
             await collect_batch(
