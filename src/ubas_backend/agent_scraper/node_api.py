@@ -11,11 +11,11 @@ import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 
 from ubas_backend.agent_scraper.config import Settings
+from ubas_backend.agent_scraper.local_service import create_local_service
 from ubas_backend.agent_scraper.models import CapturedOffers, SearchRequest
 from ubas_backend.agent_scraper.nodes import SEARCH_PATH, TOKEN_HEADER
 from ubas_backend.agent_scraper.ports import OfferService
 from ubas_backend.agent_scraper.scraper_agent import TransientScrapeError
-from ubas_backend.agent_scraper.service import FlightSearchService
 from ubas_backend.routing.ports import FlightProviderError
 
 logger = logging.getLogger(__name__)
@@ -38,9 +38,7 @@ def create_node_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logging.basicConfig(level=logging.INFO)
         app.state.service = (
-            service
-            if service is not None
-            else FlightSearchService(settings=node_settings)
+            service if service is not None else create_local_service(node_settings)
         )
         try:
             yield

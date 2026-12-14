@@ -5,7 +5,7 @@ import json
 import os
 import unittest
 from datetime import UTC, date, datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 from pydantic import ValidationError
@@ -110,6 +110,19 @@ class NodeAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(CapturedOffers.model_validate(response.json()).fetched_at, NOW)
         self.assertEqual(service.calls, [request()])
+
+    async def test_uninjected_node_uses_configured_local_service(self):
+        service = AsyncMock()
+        with patch(
+            "ubas_backend.agent_scraper.node_api.create_local_service",
+            return_value=service,
+        ) as factory:
+            app = create_node_app(node_settings(transport="http"))
+            async with app.router.lifespan_context(app):
+                self.assertIs(app.state.service, service)
+        factory.assert_called_once()
+        self.assertEqual(factory.call_args.args[0].transport, "http")
+        service.aclose.assert_awaited_once()
 
     async def test_disconnect_cancels_active_search(self):
         started = asyncio.Event()

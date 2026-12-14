@@ -153,6 +153,17 @@ variable "node_concurrency" {
   }
 }
 
+variable "node_transport" {
+  description = "Primary source transport; HTTP keeps Chromium as a bounded fallback."
+  type        = string
+  default     = "http"
+
+  validation {
+    condition     = contains(["http", "browser"], var.node_transport)
+    error_message = "node_transport must be http or browser."
+  }
+}
+
 variable "node_timeout_seconds" {
   description = "Per-capture timeout inside the node."
   type        = number
