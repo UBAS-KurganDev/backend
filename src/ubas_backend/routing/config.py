@@ -16,7 +16,9 @@ class PlannerConfig(Model):
     rub_rates: dict[Code, ExchangeRate] = Field(
         default_factory=lambda: {"RUB": Decimal(1)}
     )
-    max_route_segments: int = Field(ge=2, le=3, default=3)
+    # MVP supports a direct flight or one stop. A value of 3 remains available
+    # only for explicit experiments with the future two-stop search.
+    max_route_segments: int = Field(ge=2, le=3, default=2)
     max_hubs: int = Field(ge=1, default=30)
     max_topology_cities: int = Field(ge=2, default=2000)
     max_topology_edges: int = Field(ge=1, default=100_000)
