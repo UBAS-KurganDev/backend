@@ -49,25 +49,9 @@ class SingleDayProvider:
 
 
 class ProviderDatesTests(unittest.IsolatedAsyncioTestCase):
-    def test_mvp_default_queries_cover_at_most_one_stop(self):
-        queries = tuple(build_queries(REQUEST, ("AAA", "ZZZ", "BBB"), PlannerConfig()))
-        self.assertEqual(PlannerConfig().max_route_segments, 2)
-        self.assertEqual(
-            {(item.origin, item.destination, item.max_segments) for item in queries},
-            {
-                ("AAA", "ZZZ", 2),
-                ("AAA", "BBB", 1),
-                ("BBB", "ZZZ", 1),
-            },
-        )
-
     def test_first_stage_pairs_and_segment_limits(self):
         queries = tuple(
-            build_queries(
-                REQUEST,
-                ("AAA", "ZZZ", "BBB", "CCC"),
-                PlannerConfig(max_route_segments=3),
-            )
+            build_queries(REQUEST, ("AAA", "ZZZ", "BBB", "CCC"), PlannerConfig())
         )
         self.assertEqual(
             {(q.origin, q.destination) for q in queries},
@@ -203,11 +187,7 @@ class ProviderDatesTests(unittest.IsolatedAsyncioTestCase):
         ):
             provider = source(offers)
             result = await RoutePlanner(
-                provider,
-                Topology(offers),
-                Cities(),
-                config=PlannerConfig(max_route_segments=3),
-                visa_costs=NoVisas(),
+                provider, Topology(offers), Cities(), visa_costs=NoVisas()
             ).plan(REQUEST, now=NOW)
             prices = [item.route.total_cost.amount for item in result.routes]
             self.assertEqual(prices, exhaustive(offers, []))
@@ -245,11 +225,7 @@ class ProviderDatesTests(unittest.IsolatedAsyncioTestCase):
                 return response
 
         result = await RoutePlanner(
-            PatchyProvider(offers),
-            Topology(offers),
-            Cities(),
-            config=PlannerConfig(max_route_segments=3),
-            visa_costs=NoVisas(),
+            PatchyProvider(offers), Topology(offers), Cities(), visa_costs=NoVisas()
         ).plan(REQUEST, now=NOW)
         self.assertFalse(result.complete)
         self.assertIn("provider_unavailable:AAA:CCC", result.warnings)
@@ -267,12 +243,7 @@ class ProviderDatesTests(unittest.IsolatedAsyncioTestCase):
         graph = Topology(offers)
         graph.links.add(("BBB", "CCC"))
         provider = Provider(offers)
-        result = await RoutePlanner(
-            provider,
-            graph,
-            Cities(),
-            config=PlannerConfig(max_route_segments=3),
-        ).plan(REQUEST, now=NOW)
+        result = await RoutePlanner(provider, graph, Cities()).plan(REQUEST, now=NOW)
         self.assertTrue(result.complete)
         self.assertEqual(result.routes, ())
         self.assertFalse(
@@ -296,19 +267,11 @@ class ProviderDatesTests(unittest.IsolatedAsyncioTestCase):
         for source, cfg, reason in (
             (
                 Provider(offers),
-                PlannerConfig(max_route_segments=3, max_provider_queries=13),
+                PlannerConfig(max_provider_queries=13),
                 "provider_query_limit",
             ),
-            (
-                Provider(offers),
-                PlannerConfig(max_route_segments=3, max_total_offers=2),
-                "total_offer_limit",
-            ),
-            (
-                IncompleteMiddle(offers),
-                PlannerConfig(max_route_segments=3),
-                "incomplete_provider:BBB:CCC",
-            ),
+            (Provider(offers), PlannerConfig(max_total_offers=2), "total_offer_limit"),
+            (IncompleteMiddle(offers), PlannerConfig(), "incomplete_provider:BBB:CCC"),
         ):
             with (
                 self.subTest(reason=reason),
