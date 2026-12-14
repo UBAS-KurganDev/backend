@@ -7,12 +7,11 @@ from zoneinfo import ZoneInfo
 
 from ubas_backend.agent_scraper.airports import AirportDirectory, default_directory
 from ubas_backend.agent_scraper.config import Settings
-from ubas_backend.agent_scraper.http_transport import HttpTransport
+from ubas_backend.agent_scraper.local_service import create_local_service
 from ubas_backend.agent_scraper.mapping import map_response
 from ubas_backend.agent_scraper.models import SearchRequest
 from ubas_backend.agent_scraper.nodes import NodeSearchService
 from ubas_backend.agent_scraper.ports import OfferService
-from ubas_backend.agent_scraper.service import FlightSearchService
 from ubas_backend.routing.ports import FlightProviderError
 from ubas_backend.routing.schemas import (
     Airport,
@@ -22,20 +21,6 @@ from ubas_backend.routing.schemas import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _local_service(settings: Settings) -> FlightSearchService:
-    if settings.transport == "http":
-        transport = HttpTransport(fallback_max_concurrency=settings.max_concurrency)
-        http_settings = settings.model_copy(
-            update={"max_concurrency": settings.http_max_concurrency}
-        )
-        return FlightSearchService(
-            settings=http_settings,
-            scrape=transport.scrape,
-            close_scrape=transport.aclose,
-        )
-    return FlightSearchService(settings=settings)
 
 
 def _next_occurrence(day: date, today: date) -> date | None:
@@ -62,7 +47,7 @@ class AgentFlightProvider:
         if service is not None:
             self._service = service
         else:
-            self._service = _local_service(resolved)
+            self._service = create_local_service(resolved)
         self._airports = airports or default_directory()
 
     async def _search_airports(
@@ -230,6 +215,8 @@ def create_flight_provider() -> AgentFlightProvider:
     settings = Settings()
     airports = _airport_directory(settings)
     service: OfferService = (
-        NodeSearchService(settings) if settings.node_urls else _local_service(settings)
+        NodeSearchService(settings)
+        if settings.node_urls
+        else create_local_service(settings)
     )
     return AgentFlightProvider(service, airports=airports)

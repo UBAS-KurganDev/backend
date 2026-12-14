@@ -12,6 +12,7 @@ write_files:
       NODE_PORT='${node_port}'
       NODE_TOKEN='${node_token}'
       NODE_CONCURRENCY='${node_concurrency}'
+      NODE_TRANSPORT='${node_transport}'
       NODE_TIMEOUT='${node_timeout}'
       NODE_MAX_ATTEMPTS='${node_max_attempts}'
       REGISTRY_HOST='${registry_host}'
@@ -63,6 +64,8 @@ write_files:
         -p "$${NODE_PORT}:$${NODE_PORT}" \
         -e UBAS_AGENT_HEADLESS=true \
         -e UBAS_AGENT_MAX_CONCURRENCY="$${NODE_CONCURRENCY}" \
+        -e UBAS_AGENT_TRANSPORT="$${NODE_TRANSPORT}" \
+        -e UBAS_AGENT_HTTP_MAX_CONCURRENCY=8 \
         -e UBAS_AGENT_TIMEOUT_SECONDS="$${NODE_TIMEOUT}" \
         -e UBAS_AGENT_MAX_ATTEMPTS="$${NODE_MAX_ATTEMPTS}" \
         -e UBAS_AGENT_NODE_TOKEN="$${NODE_TOKEN}" \

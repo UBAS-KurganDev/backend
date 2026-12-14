@@ -101,7 +101,7 @@ class AirportDirectoryTests(unittest.IsolatedAsyncioTestCase):
                     clear=True,
                 ),
                 patch(
-                    "ubas_backend.agent_scraper.provider.FlightSearchService",
+                    "ubas_backend.agent_scraper.provider.create_local_service",
                     return_value=service,
                 ) as constructor,
                 patch("ubas_backend.agent_scraper.provider.datetime") as clock,

@@ -33,6 +33,7 @@ locals {
         container_name    = name
         image             = var.image
         node_concurrency  = var.node_concurrency
+        node_transport    = var.node_transport
         node_max_attempts = var.node_max_attempts
         node_port         = var.node_port
         node_timeout      = var.node_timeout_seconds

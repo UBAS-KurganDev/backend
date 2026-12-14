@@ -927,7 +927,7 @@ class PlannerIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     ),
                     patch("ubas_backend.agent_scraper.provider.datetime") as clock,
                     patch(
-                        "ubas_backend.agent_scraper.provider.FlightSearchService",
+                        "ubas_backend.agent_scraper.provider.create_local_service",
                         return_value=service,
                     ),
                 ):
