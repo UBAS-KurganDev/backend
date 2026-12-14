@@ -1,7 +1,7 @@
 """Cancellation-safe collection of planner-generated single-date queries."""
 
 import asyncio
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 
 from ubas_backend.routing.config import PlannerConfig
@@ -125,6 +125,7 @@ class TicketSearch:
         *,
         now: datetime | None = None,
         selected_hubs: tuple[str, ...] = (),
+        middle_pairs: Collection[tuple[str, str]] | None = None,
     ) -> tuple[TicketOffer, ...]:
         # The per-search offer budget remains shared by all dates of a city pair.
         counts: dict[tuple[str, str], int] = {}
@@ -208,6 +209,7 @@ class TicketSearch:
                     self.provider
                     if isinstance(self.provider, DepartureTimezones)
                     else None,
+                    middle_pairs,
                 )
             )
         return tuple(offers)

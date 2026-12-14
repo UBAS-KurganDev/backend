@@ -1,6 +1,6 @@
 """Schedule middle tickets only when both outer flights can connect in UTC."""
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from datetime import UTC, date, datetime, time
 from zoneinfo import ZoneInfo
 
@@ -28,6 +28,7 @@ def middle_queries(
     config: PlannerConfig,
     diagnostics: SearchDiagnostics,
     geography: DepartureTimezones | None,
+    allowed_pairs: Collection[tuple[str, str]] | None = None,
 ) -> Iterator[FlightQuery]:
     """A middle ticket fits only between two complete, single-flight outer tickets."""
     arrivals: dict[str, datetime] = {}
@@ -64,7 +65,10 @@ def middle_queries(
         for destination, before in latest_first:
             if before <= after:
                 break
-            if origin == destination:
+            pair = (origin, destination)
+            if origin == destination or (
+                allowed_pairs is not None and pair not in allowed_pairs
+            ):
                 continue
             # The departure airport can differ from the arrival airport in this
             # city. Every legal UTC offset is under 24h in absolute value.
