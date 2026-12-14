@@ -7,7 +7,7 @@ from ubas_backend.routing.candidates import CandidateBuilder
 from ubas_backend.routing.config import PlannerConfig
 from ubas_backend.routing.costs import CatalogVisaCosts, CostCalculator
 from ubas_backend.routing.diagnostics import ProgressSink, SearchDiagnostics
-from ubas_backend.routing.hubs import discover_cities, select_cities
+from ubas_backend.routing.hubs import discover_cities, outgoing, select_cities
 from ubas_backend.routing.offers import TicketSearch, build_queries
 from ubas_backend.routing.policy import InvalidRouteRequest, RequestPolicy
 from ubas_backend.routing.ports import (
@@ -136,6 +136,17 @@ class RoutePlanner:
         if origin:
             self.policy.validate(request, now=current, origin_timezone=origin.timezone)
         diagnostics.phase = "tickets"
+        selected_hubs = cities[2:]
+        middle_pairs: frozenset[tuple[str, str]] | None = None
+        if self.config.max_route_segments == 3 and len(selected_hubs) >= 2:
+            adjacency = await outgoing(self.topology, selected_hubs, self.config)
+            selected = set(selected_hubs)
+            middle_pairs = frozenset(
+                (origin, destination)
+                for origin, destinations in adjacency.items()
+                for destination in destinations & selected
+                if origin != destination
+            )
         diagnostics.queries_planned = sum(
             1 for _ in build_queries(request, cities, self.config)
         )
@@ -144,7 +155,8 @@ class RoutePlanner:
             request,
             diagnostics,
             now=fixed_now,
-            selected_hubs=cities[2:],
+            selected_hubs=selected_hubs,
+            middle_pairs=middle_pairs,
         )
         if not diagnostics.within_budget:
             raise IncompleteSearchError(tuple(diagnostics.warnings))

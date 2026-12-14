@@ -250,6 +250,24 @@ class ProviderDatesTests(unittest.IsolatedAsyncioTestCase):
             any(q.origin == "BBB" and q.destination == "CCC" for q in provider.queries)
         )
 
+    async def test_middle_pair_requires_direct_topology_edge(self):
+        outer = [
+            offer("first-b", [segment("AAA", "BBB", 0)]),
+            offer("last-b", [segment("BBB", "ZZZ", 9)]),
+            offer("first-c", [segment("AAA", "CCC", 0)]),
+            offer("last-c", [segment("CCC", "ZZZ", 9)]),
+        ]
+        provider = Provider(
+            [*outer, offer("unlisted-middle", [segment("BBB", "CCC", 4)])]
+        )
+        result = await RoutePlanner(
+            provider, Topology(outer), Cities(), visa_costs=NoVisas()
+        ).plan(REQUEST, now=NOW)
+        self.assertTrue(result.complete)
+        self.assertFalse(
+            any(q.origin == "BBB" and q.destination == "CCC" for q in provider.queries)
+        )
+
     async def test_middle_stage_shares_budgets_and_requires_complete_source(self):
         request = REQUEST.model_copy(update={"date_to": REQUEST.date_from})
         offers = [
