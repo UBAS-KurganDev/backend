@@ -56,11 +56,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             *(offer(i, [part], i + 1) for i, part in enumerate(parts)),
         ]
         profiles = [profile("BBB", fee=5), profile("CCC", fee=5)]
-        result = await plan(
-            tickets,
-            profiles=profiles,
-            config=PlannerConfig(max_route_segments=3),
-        )
+        result = await plan(tickets, profiles=profiles)
         self.assertEqual(
             [r.route.ticket_cost.amount for r in result.routes], [6, 11, 14, 15]
         )
@@ -68,8 +64,8 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(ranked.route.stopovers), 2)
             self.assertEqual(ranked.route.visa_cost.amount, 5)
             self.assertFalse(ranked.route.full_cost_known)
-        mvp = await plan(tickets)
-        self.assertEqual(mvp.routes, ())
+        legacy = await plan(tickets, config=PlannerConfig(max_route_segments=2))
+        self.assertEqual(legacy.routes, ())
 
     async def test_three_stops_are_excluded(self):
         cities = ("AAA", "BBB", "CCC", "DDD", "ZZZ")

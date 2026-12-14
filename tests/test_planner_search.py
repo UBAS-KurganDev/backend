@@ -138,12 +138,7 @@ class SearchTests(unittest.IsolatedAsyncioTestCase):
                 offer("direct", [segment("AAA", "ZZZ", 1)], 50),
             ]
             offers.append(offers[-1])
-            actual = await plan(
-                offers,
-                profiles=profiles,
-                visas=NoVisas(),
-                config=PlannerConfig(max_route_segments=3),
-            )
+            actual = await plan(offers, profiles=profiles, visas=NoVisas())
             self.assertEqual(
                 [item.route.total_cost.amount for item in actual.routes],
                 exhaustive(offers, profiles),
