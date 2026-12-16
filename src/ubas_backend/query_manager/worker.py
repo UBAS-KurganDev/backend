@@ -36,7 +36,7 @@ class QueryWorker:
         poll_interval: float,
         lease_duration: timedelta,
         retry_delay: timedelta,
-        execution_timeout: float = 2460,
+        execution_timeout: float = 3690,
     ) -> None:
         self._repository = repository
         self._planner = planner
@@ -169,7 +169,7 @@ class QueryWorker:
                 claimed.lease_token,
                 QueryFailure(
                     code="search_incomplete",
-                    message="Search could not finish: " + ", ".join(error.warnings),
+                    message=str(error),
                 ),
                 None,
             )

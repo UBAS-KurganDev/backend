@@ -8,7 +8,8 @@ from uuid import uuid4
 
 from ubas_backend.query_manager.ports import ClaimedQuery, QueryRepository
 from ubas_backend.query_manager.worker import QueryWorker
-from ubas_backend.routing.diagnostics import SearchProgress
+from ubas_backend.routing.diagnostics import SearchDiagnostics, SearchProgress
+from ubas_backend.routing.planner import IncompleteSearchError
 from ubas_backend.routing.policy import InvalidRouteRequest
 from ubas_backend.routing.schemas import PlanResult, RouteRequest
 
@@ -139,6 +140,24 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         result = self.repo.complete.call_args.args[2].result
         self.assertFalse(result.complete)
         self.assertTrue(result.routes)
+
+    async def test_budget_failure_takes_priority_over_scope_and_source_warnings(self):
+        diagnostics = SearchDiagnostics(warnings=["search_scope_limited"])
+        for _ in range(100):
+            diagnostics.warnings.append("agent_offer_limit")
+            diagnostics.source_gap("incomplete_provider:LON:TYO")
+        diagnostics.partial("offers_per_search_limit")
+        error = IncompleteSearchError.from_diagnostics(diagnostics)
+        self.assertEqual(len(error.warnings), 4)
+        self.planner.plan.side_effect = error
+        await self.worker._execute(claimed_query())
+        failure = self.repo.fail.call_args.args[2]
+        self.assertEqual(failure.code, "search_incomplete")
+        self.assertEqual(
+            failure.message, "Search could not finish: offers_per_search_limit"
+        )
+        self.assertFalse(failure.retryable)
+        self.repo.complete.assert_not_called()
 
     async def test_shutdown_cancels_work_before_releasing(self) -> None:
         started = asyncio.Event()

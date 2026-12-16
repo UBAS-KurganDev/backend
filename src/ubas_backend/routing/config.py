@@ -26,16 +26,17 @@ class PlannerConfig(Model):
     max_hubs: int = Field(ge=1, default=30)
     max_topology_cities: int = Field(ge=2, default=2000)
     max_topology_edges: int = Field(ge=1, default=100_000)
-    max_offers_per_query: int = Field(ge=1, default=200)
-    max_offers_per_search: int = Field(ge=1, default=2000)
-    max_total_offers: int = Field(ge=1, default=50_000)
-    max_provider_queries: int = Field(ge=1, default=4000)
-    max_candidates: int = Field(ge=1, default=100_000)
-    max_search_nodes: int = Field(ge=1, default=200_000)
-    max_frontier: int = Field(ge=1, default=200_000)
+    max_offers_per_query: int = Field(ge=1, default=300)
+    # One city pair can span 30 local dates plus two days on either side.
+    max_offers_per_search: int = Field(ge=1, default=10_200)
+    max_total_offers: int = Field(ge=1, default=300_000)
+    max_provider_queries: int = Field(ge=1, default=6000)
+    max_candidates: int = Field(ge=1, default=150_000)
+    max_search_nodes: int = Field(ge=1, default=300_000)
+    max_frontier: int = Field(ge=1, default=300_000)
     max_concurrent_queries: int = Field(ge=1, default=8)
     query_timeout_seconds: float = Field(gt=0, default=30)
-    search_timeout_seconds: float = Field(gt=0, default=2400)
+    search_timeout_seconds: float = Field(gt=0, default=3600)
 
     def max_segments_for(self, request: RouteRequest) -> int:
         if request.max_transfers is None:

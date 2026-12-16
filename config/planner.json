@@ -1,6 +1,12 @@
 {
   "query_timeout_seconds": 150,
-  "search_timeout_seconds": 2400,
+  "search_timeout_seconds": 3600,
   "max_concurrent_queries": 8,
-  "max_total_offers": 200000
+  "max_offers_per_query": 300,
+  "max_offers_per_search": 10200,
+  "max_total_offers": 300000,
+  "max_provider_queries": 6000,
+  "max_search_nodes": 300000,
+  "max_frontier": 300000,
+  "max_candidates": 150000
 }

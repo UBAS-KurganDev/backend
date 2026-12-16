@@ -10,7 +10,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import UUID, uuid4
 
-DEFAULT_WAIT_TIMEOUT = 2700
+DEFAULT_WAIT_TIMEOUT = 4050
 
 
 def positive_seconds(value: str) -> float:

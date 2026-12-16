@@ -32,8 +32,8 @@ type ProgressSink = Callable[[SearchProgress], Awaitable[None]]
 class SearchDiagnostics:
     rejected: Counter[str] = field(default_factory=Counter)
     warnings: list[str] = field(default_factory=list)
-    within_budget: bool = True
-    source_complete: bool = True
+    budget_failure: str | None = None
+    source_failure: str | None = None
     evaluated: int = 0
     search_id: str = field(default_factory=lambda: uuid4().hex)
     started_at: float = field(default_factory=monotonic)
@@ -114,13 +114,21 @@ class SearchDiagnostics:
             await asyncio.sleep(5)
 
     @property
+    def within_budget(self) -> bool:
+        return self.budget_failure is None
+
+    @property
+    def source_complete(self) -> bool:
+        return self.source_failure is None
+
+    @property
     def complete(self) -> bool:
         return self.within_budget and self.source_complete
 
     def source_gap(self, message: str) -> None:
-        self.source_complete = False
+        self.source_failure = self.source_failure or message
         self.warnings.append(message)
 
     def partial(self, message: str) -> None:
-        self.within_budget = False
+        self.budget_failure = self.budget_failure or message
         self.warnings.append(message)
