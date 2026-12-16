@@ -21,7 +21,7 @@ permissions:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ghcr.io/ubas-kurgandev/backend
-  VM_HOST: 153.51.167.77
+  VM_HOST: ubas.duckdns.org
 
 jobs:
   deploy:
@@ -81,11 +81,11 @@ jobs:
             deployed="$({
               curl --silent --show-error \
                 --max-time 5 \
-                "http://${VM_HOST}/__version"
+                "https://${VM_HOST}/__version"
             } || true)"
             if [[ "${deployed}" == "${GITHUB_SHA}" ]]; then
               curl --fail --silent --show-error \
-                "http://${VM_HOST}/openapi.json" \
+                "https://${VM_HOST}/openapi.json" \
                 >/dev/null
               echo "VM is running ${GITHUB_SHA}"
               exit 0
