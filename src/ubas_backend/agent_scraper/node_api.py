@@ -2,11 +2,14 @@
 
 import argparse
 import asyncio
+import hmac
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from ipaddress import IPv4Address
 from typing import Annotated, cast
 
+import httpx
 import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 
@@ -15,11 +18,37 @@ from ubas_backend.agent_scraper.local_service import create_local_service
 from ubas_backend.agent_scraper.models import CapturedOffers, SearchRequest
 from ubas_backend.agent_scraper.nodes import SEARCH_PATH, TOKEN_HEADER
 from ubas_backend.agent_scraper.ports import OfferService
-from ubas_backend.agent_scraper.queue_service import run_node
+from ubas_backend.agent_scraper.queue_service import consume, run_node
 from ubas_backend.agent_scraper.scraper_agent import TransientScrapeError
 from ubas_backend.routing.ports import FlightProviderError
 
 logger = logging.getLogger(__name__)
+
+
+def cloud_queue_url(settings: Settings) -> str | None:
+    """Existing Terraform VMs supply a deployment token and check /healthz."""
+    if not settings.node_revision or not settings.node_token:
+        return None
+    try:
+        response = httpx.get(
+            "http://169.254.169.254/computeMetadata/v1/instance/attributes/"
+            "ubas-queue-host",
+            headers={"Metadata-Flavor": "Google"},
+            timeout=2,
+            trust_env=False,
+        )
+    except httpx.TransportError:
+        logger.warning("scraper_metadata_unavailable")
+        return None
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    host = IPv4Address(response.text.strip())
+    if not host.is_private or host.is_loopback or host.is_link_local:
+        raise ValueError("Expected private queue host")
+    key = settings.node_token.get_secret_value().encode()
+    password = hmac.digest(key, f"ubas-scraper-v1:{host}".encode(), "sha256").hex()
+    return f"postgresql://ubas_scraper:{password}@{host}:15432/ubas"
 
 
 async def _wait_for_disconnect(request: Request) -> None:
@@ -30,6 +59,8 @@ async def _wait_for_disconnect(request: Request) -> None:
 def create_node_app(
     settings: Settings | None = None,
     service: OfferService | None = None,
+    *,
+    queue_url: str | None = None,
 ) -> FastAPI:
     """Build a node app; tests and benchmarks may inject an OfferService."""
     node_settings = settings or Settings()
@@ -42,7 +73,17 @@ def create_node_app(
             service if service is not None else create_local_service(node_settings)
         )
         try:
-            yield
+            async with asyncio.TaskGroup() as group:
+                consumer = None
+                if queue_url:
+                    consumer = group.create_task(
+                        consume(node_settings, app.state.service, queue_url)
+                    )
+                try:
+                    yield
+                finally:
+                    if consumer:
+                        consumer.cancel()
         finally:
             if owns_service:
                 await cast("OfferService", app.state.service).aclose()
@@ -59,6 +100,8 @@ def create_node_app(
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
         health = {"status": "ok"}
+        if queue_url:
+            health["queue"] = "enabled"
         if node_settings.node_revision:
             health["revision"] = node_settings.node_revision
         return health
@@ -105,7 +148,7 @@ def main() -> None:
         asyncio.run(run_node(settings))
         return
     uvicorn.run(
-        create_node_app(settings),
+        create_node_app(settings, queue_url=cloud_queue_url(settings)),
         host=arguments.host,
         port=arguments.port,
         log_level="info",

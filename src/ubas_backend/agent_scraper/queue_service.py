@@ -109,9 +109,16 @@ async def run_slot(queue: JobQueue, service: OfferService) -> None:
 
 async def run_node(settings: Settings) -> None:
     logging.basicConfig(level=logging.INFO)
-    engine = create_query_engine(os.environ["UBAS_DATABASE_URL"])
-    queue = JobQueue(create_sessions(engine))
     service = create_local_service(settings)
+    try:
+        await consume(settings, service, os.environ["UBAS_DATABASE_URL"])
+    finally:
+        await service.aclose()
+
+
+async def consume(settings: Settings, service: OfferService, database_url: str) -> None:
+    engine = create_query_engine(database_url)
+    queue = JobQueue(create_sessions(engine))
     slots = (
         settings.http_max_concurrency
         if settings.transport == "http"
@@ -123,7 +130,4 @@ async def run_node(settings: Settings) -> None:
             for _ in range(slots):
                 group.create_task(run_slot(queue, service))
     finally:
-        try:
-            await service.aclose()
-        finally:
-            await engine.dispose()
+        await engine.dispose()

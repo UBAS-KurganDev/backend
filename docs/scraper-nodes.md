@@ -19,8 +19,8 @@ Worker помещает в `scraper_jobs` один SearchRequest на пару �
 Для Compose задайте флаг очереди и фабрику провайдера в .env и выполните
 `docker compose --profile worker --profile scraper up -d --build --scale scraper=2`.
 Для внешних нод обеспечьте доступ к БД по частной сети. Нодам достаточно
-SELECT и UPDATE таблицы scraper_jobs и доступа к схеме. Старые Terraform-скрипты
-рассчитаны на HTTP и проверку /healthz. Они не настраивают подключение к БД.
+SELECT и UPDATE таблицы scraper_jobs и доступа к схеме. Особенности
+управляемых ВМ описаны в [deployment.md](deployment.md).
 
 Воркер сохраняет кэш и объединение одинаковых параллельных запросов.
 `UBAS_AGENT_NODE_QUEUE_CAPACITY` ограничивает число одновременно ожидаемых

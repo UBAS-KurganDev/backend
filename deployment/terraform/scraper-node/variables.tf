@@ -59,6 +59,12 @@ variable "image" {
   }
 }
 
+variable "queue_host" {
+  description = "Private IPv4 of the PostgreSQL queue proxy for managed nodes."
+  type        = string
+  default     = null
+}
+
 variable "image_family" {
   description = "Public Yandex Cloud image family used as the VM boot image."
   type        = string
