@@ -12,6 +12,7 @@ from ubas_backend.agent_scraper.mapping import map_response
 from ubas_backend.agent_scraper.models import SearchRequest
 from ubas_backend.agent_scraper.nodes import NodeSearchService
 from ubas_backend.agent_scraper.ports import OfferService
+from ubas_backend.agent_scraper.queue_service import create_queue_service
 from ubas_backend.routing.ports import FlightProviderError
 from ubas_backend.routing.schemas import (
     Airport,
@@ -214,6 +215,8 @@ def _airport_directory(settings: Settings) -> AirportDirectory | None:
 def create_flight_provider() -> AgentFlightProvider:
     settings = Settings()
     airports = _airport_directory(settings)
+    if settings.node_queue:
+        return AgentFlightProvider(create_queue_service(settings), airports=airports)
     service: OfferService = (
         NodeSearchService(settings)
         if settings.node_urls

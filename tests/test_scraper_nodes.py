@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from ubas_backend.agent_scraper.config import Settings
 from ubas_backend.agent_scraper.models import CapturedOffers, SearchRequest
-from ubas_backend.agent_scraper.node_api import create_node_app
+from ubas_backend.agent_scraper.node_api import cloud_queue_url, create_node_app
 from ubas_backend.agent_scraper.nodes import NodePool, NodeSearchService
 from ubas_backend.agent_scraper.provider import (
     AgentFlightProvider,
@@ -55,6 +55,23 @@ def mock_transport(handler):  # type: ignore[no-untyped-def]
 
 
 class NodeSettingsTests(unittest.TestCase):
+    @patch("ubas_backend.agent_scraper.node_api.httpx.get")
+    def test_cloud_queue_requires_private_metadata(self, get):
+        self.assertIsNone(cloud_queue_url(node_settings()))
+        get.assert_not_called()
+        settings = node_settings(node_revision="revision", node_token="test")
+        get.return_value = httpx.Response(404)
+        self.assertIsNone(cloud_queue_url(settings))
+        get.return_value = httpx.Response(
+            200, text="10.0.0.1", request=httpx.Request("GET", "http://metadata")
+        )
+        self.assertTrue(cloud_queue_url(settings).endswith("@10.0.0.1:15432/ubas"))
+        get.return_value = httpx.Response(
+            200, text="8.8.8.8", request=httpx.Request("GET", "http://metadata")
+        )
+        with self.assertRaises(ValueError):
+            cloud_queue_url(settings)
+
     def test_urls_are_split_normalized_and_validated(self):
         settings = node_settings(
             node_urls=" http://127.0.0.1:8101 , https://node-b:8443/ "
