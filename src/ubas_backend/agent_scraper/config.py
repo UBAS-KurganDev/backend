@@ -28,8 +28,9 @@ class Settings(BaseSettings):
     max_attempts: int = Field(default=3, ge=1, le=3)
     max_response_batches: int = Field(default=100, ge=1, le=1000)
 
-    # Empty keeps the original in-process scraper; otherwise the provider fans
-    # airport pairs out to these independent HTTP nodes.
+    node_queue: bool = False
+    node_queue_capacity: int = Field(default=16, ge=1, le=128)
+    # Legacy HTTP deployment, ignored in queue mode.
     node_urls: Annotated[tuple[str, ...], NoDecode] = ()
     node_concurrency: int = Field(default=2, ge=1, le=32)
     node_timeout_seconds: float = Field(default=150, gt=0, le=600)

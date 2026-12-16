@@ -15,6 +15,7 @@ from ubas_backend.agent_scraper.local_service import create_local_service
 from ubas_backend.agent_scraper.models import CapturedOffers, SearchRequest
 from ubas_backend.agent_scraper.nodes import SEARCH_PATH, TOKEN_HEADER
 from ubas_backend.agent_scraper.ports import OfferService
+from ubas_backend.agent_scraper.queue_service import run_node
 from ubas_backend.agent_scraper.scraper_agent import TransientScrapeError
 from ubas_backend.routing.ports import FlightProviderError
 
@@ -100,6 +101,9 @@ def main() -> None:
     parser.add_argument("--host", default=settings.node_host)
     parser.add_argument("--port", type=int, default=settings.node_port)
     arguments = parser.parse_args()
+    if settings.node_queue:
+        asyncio.run(run_node(settings))
+        return
     uvicorn.run(
         create_node_app(settings),
         host=arguments.host,

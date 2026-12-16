@@ -76,7 +76,9 @@ uv run --env-file .env python -m ubas_backend.agent_scraper --origin SVX --desti
 
 ## Ноды
 
-Непустая переменная `UBAS_AGENT_NODE_URLS` включает
+При `UBAS_AGENT_NODE_QUEUE=true` ноды самостоятельно забирают задания из
+PostgreSQL. Worker получает ответы через ту же таблицу. При выключенной
+очереди непустая переменная `UBAS_AGENT_NODE_URLS` включает
 распределённый режим: worker раскладывает пары
 аэропортов одного города по независимым HTTP-нодам. Каждая нода запускается
 командой `ubas-scraper-node` и держит собственный браузерный пул. Пустое значение

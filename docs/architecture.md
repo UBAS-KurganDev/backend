@@ -20,7 +20,9 @@ API и worker — отдельные процессы; в локальном р�
 При смене аэропорта нужен интервал от двух часов; время считается в UTC.
 Никаких рейтингов дневного времени, проверки въезда и квот выдачи нет.
 
-Скрапер по умолчанию работает в процессе worker. При заданных
+Скрапер по умолчанию работает в процессе worker. С `UBAS_AGENT_NODE_QUEUE=true`
+worker публикует задания в PostgreSQL, ноды забирают их из `scraper_jobs`
+и записывают туда результат. При выключенной очереди и заданных
 `UBAS_AGENT_NODE_URLS` пары аэропортов параллельно уходят на независимые
 HTTP-ноды; координатор сохраняет кэш, single-flight и прежний контракт
 FlightProvider. Подробности и ограничения — [scraper-nodes.md](scraper-nodes.md).
@@ -72,7 +74,7 @@ SQLite содержит направленные связи и профили. �
 - [direct-routes.md](direct-routes.md): версия результата 2, миграция фронта.
 - [repositories.md](repositories.md): замена источников обычным кодом.
 - [query-manager.md](query-manager.md): HTTP, очередь и deployment.
-- [scraper-nodes.md](scraper-nodes.md): параллельный сбор на N HTTP-нодах.
+- [scraper-nodes.md](scraper-nodes.md): очередь заданий и старый HTTP-режим.
 - [mvp-coverage.md](mvp-coverage.md): проверенные сценарии и границы реализации.
 
 ## Туристический источник
