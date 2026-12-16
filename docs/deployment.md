@@ -44,7 +44,7 @@ Unit-файлы и конфигурация Nginx находятся в [deploym
 - volume `ubas-backend_postgres_data` — очередь и результаты.
 
 Каталог и PostgreSQL volume не входят в образ и не удаляются при деплое. Compose
-публикует API только на `127.0.0.1:8000`; внешний порт 80 обслуживает Nginx.
+публикует API только на `127.0.0.1:8000`. Nginx обслуживает HTTPS на ubas.duckdns.org.
 Production release фиксирует HTTP-пул в восемь запросов, Playwright fallback в
 два браузера, кэш в 1024 ответа и таймаут worker в 2460 секунд. Эти значения
 обновляются вместе с кодом и имеют приоритет над устаревшими значениями
@@ -56,7 +56,8 @@ Production release фиксирует HTTP-пул в восемь запросо
 с заданными ревизией и токеном при запуске читают атрибут ВМ `ubas-queue-host`.
 Это адрес частного прокси 10.42.0.22:15432 на backend (systemd
 ubas-queue.socket и ubas-queue.service, пересылка на 127.0.0.1:5432).
-В группе безопасности backend разрешите вход только с внутренних IP нод.
+В группе безопасности backend и в IPAddressAllow файла
+/etc/systemd/system/ubas-queue.socket разрешите вход только с внутренних IP нод.
 При замене ВМ обновите список и проверьте /healthz каждой ноды (queue=enabled)
 и получение заданий. Отсутствие атрибута оставляет прежний режим HTTP.
 
@@ -88,8 +89,9 @@ ubas-queue.socket и ubas-queue.service, пересылка на 127.0.0.1:5432)
 Удаление старых версий GHCR требует отдельного решения о глубине rollback-истории.
 
 Environment `production` используется как граница production job, но secrets и
-variables в нём не нужны. Публичный адрес VM закреплён в workflow. При замене VM
-нужно обновить `VM_HOST`, переустановить systemd timer и перенести постоянный каталог.
+variables в нём не нужны. Workflow проверяет `/__version` и `/openapi.json`
+по HTTPS на домене `VM_HOST`. При замене VM обновите DNS, перенесите TLS,
+systemd timer, прокси очереди и постоянный каталог.
 
 ## Дополнительные скрапер-ноды
 
