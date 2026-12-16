@@ -103,13 +103,13 @@ def load_planner_config() -> PlannerConfig:
             Path(path).read_text(encoding="utf-8")
         )
     limits = SearchDateLimits(
-        one_transfer_max_days=_positive_int(
-            "UBAS_SEARCH_MAX_DAYS_ONE_TRANSFER",
-            config.search_date_limits.one_transfer_max_days,
+        one_transfer_max_days=int(
+            os.getenv("UBAS_SEARCH_MAX_DAYS_ONE_TRANSFER")
+            or config.search_date_limits.one_transfer_max_days
         ),
-        two_transfers_max_days=_positive_int(
-            "UBAS_SEARCH_MAX_DAYS_TWO_TRANSFERS",
-            config.search_date_limits.two_transfers_max_days,
+        two_transfers_max_days=int(
+            os.getenv("UBAS_SEARCH_MAX_DAYS_TWO_TRANSFERS")
+            or config.search_date_limits.two_transfers_max_days
         ),
     )
     return config.model_copy(update={"search_date_limits": limits})

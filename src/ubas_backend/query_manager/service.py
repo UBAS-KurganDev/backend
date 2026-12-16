@@ -31,6 +31,13 @@ class QueryManager:
 
     async def submit_query(self, request: SubmitQueryRequest) -> SubmitQueryResponse:
         route = request.request
+        key = request.idempotency_key
+        if key is not None:
+            # submit() rechecks the key in case a concurrent request reserves it.
+            existing = await self._repository.find_by_key(key, route)
+            if existing is not None:
+                return existing
+
         if route.max_transfers is not None:
             route = route.model_copy(
                 update={

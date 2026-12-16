@@ -41,6 +41,10 @@ class ClaimedQuery:
 
 
 class QueryRepository(Protocol):
+    async def find_by_key(
+        self, key: str, request: RouteRequest
+    ) -> SubmitQueryResponse | None: ...
+
     async def submit(self, request: SubmitQueryRequest) -> SubmitQueryResponse: ...
 
     async def get(self, query_id: UUID) -> GetQueryResponse: ...

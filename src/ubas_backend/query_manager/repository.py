@@ -68,6 +68,27 @@ class PostgresQueryRepository:
         self._lease_duration = lease_duration
         self._max_attempts = max_attempts
 
+    async def find_by_key(
+        self, key: str, request: RouteRequest
+    ) -> SubmitQueryResponse | None:
+        statement = (
+            select(
+                IdempotencyKeyRow.request_fingerprint,
+                RouteQueryRow.id,
+                RouteQueryRow.status,
+            )
+            .join(RouteQueryRow, IdempotencyKeyRow.query_id == RouteQueryRow.id)
+            .where(IdempotencyKeyRow.key == key)
+        )
+        async with self._sessions() as session:
+            row = (await session.execute(statement)).one_or_none()
+        if row is None:
+            return None
+        fingerprint, query_id, status = row
+        if fingerprint != request_fingerprint(request):
+            raise IdempotencyConflictError
+        return SubmitQueryResponse(query_id=query_id, status=status, reused=True)
+
     async def submit(self, request: SubmitQueryRequest) -> SubmitQueryResponse:
         fingerprint = request_fingerprint(request.request)
         async with self._sessions.begin() as session:

@@ -5,10 +5,12 @@ import os
 import unittest
 from datetime import UTC, datetime, timedelta
 
+import httpx
 from sqlalchemy import delete, func, make_url, select, update
 from test_worker import claimed_query, empty_result
 
 from ubas_backend.database import create_query_engine, create_sessions
+from ubas_backend.main import create_app
 from ubas_backend.migrate import migrate_connection
 from ubas_backend.query_manager.models import IdempotencyKeyRow, RouteQueryRow
 from ubas_backend.query_manager.ports import IdempotencyConflictError
@@ -181,6 +183,56 @@ class PostgresTests(unittest.IsolatedAsyncioTestCase):
         claim = await self.repo.claim_next()
         self.assertEqual(claim.request.accepted_window_days, 5)
         reduced.validate(claim.request)
+
+    async def test_post_replays_existing_key_after_window_limit_reduction(self):
+        start = datetime.now(UTC).date() + timedelta(days=2)
+        body = {
+            "origin": "MOW",
+            "destination": "TYO",
+            "date_from": start.isoformat(),
+            "date_to": (start + timedelta(days=4)).isoformat(),
+            "max_transfers": 2,
+        }
+        path = "/api/v1/queries"
+        headers = {"Idempotency-Key": "original"}
+        app = create_app()
+        app.state.query_manager = QueryManager(
+            self.repo, RequestPolicy(PlannerConfig())
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            first = await client.post(path, headers=headers, json=body)
+            self.assertEqual(first.status_code, 202)
+            limits = SearchDateLimits(two_transfers_max_days=3)
+            app.state.query_manager = QueryManager(
+                self.repo, RequestPolicy(PlannerConfig(search_date_limits=limits))
+            )
+            replay = await client.post(path, headers=headers, json=body)
+            self.assertEqual(replay.status_code, 202)
+            self.assertEqual(replay.json(), {**first.json(), "reused": True})
+
+            changed = await client.post(
+                path, headers=headers, json={**body, "destination": "LED"}
+            )
+            self.assertEqual(changed.status_code, 409)
+            fresh = await client.post(
+                path, headers={"Idempotency-Key": "new"}, json=body
+            )
+            self.assertEqual(fresh.status_code, 422)
+
+            claim = await self.repo.claim_next()
+            await self.repo.complete(
+                claim.query_id,
+                claim.lease_token,
+                QueryResult(query_id=claim.query_id, result=empty_result()),
+            )
+            completed = await client.post(path, headers=headers, json=body)
+            self.assertEqual(completed.status_code, 202)
+            self.assertEqual(
+                completed.json(),
+                {**first.json(), "status": "completed", "reused": True},
+            )
 
     async def test_legacy_rollback_keeps_legacy_jobs_claimable(self):
         one = SubmitQueryRequest(
