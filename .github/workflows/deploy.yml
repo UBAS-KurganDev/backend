@@ -52,12 +52,22 @@ jobs:
           set -euo pipefail
           builder="ubas-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           trap 'docker buildx rm "${builder}" >/dev/null 2>&1 || true' EXIT
-          docker buildx create \
-            --name "${builder}" \
-            --driver docker-container \
-            --use
-          docker buildx inspect --bootstrap
+          # Docker pulls the builder before BuildKit can use its registry mirrors.
+          start_builder() {
+            docker buildx create \
+              --name "${builder}" \
+              --driver docker-container \
+              --driver-opt "image=$1" \
+              --buildkitd-config .github/buildkitd.toml \
+              --bootstrap
+          }
+          if ! start_builder mirror.gcr.io/moby/buildkit:buildx-stable-1; then
+            echo "::warning::BuildKit bootstrap via mirror failed, retrying via Docker Hub"
+            docker buildx rm "${builder}" || true
+            start_builder docker.io/moby/buildkit:buildx-stable-1
+          fi
           docker buildx build \
+            --builder "${builder}" \
             --pull \
             --progress plain \
             --cache-from type=gha,scope=ubas-backend \

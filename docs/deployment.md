@@ -17,6 +17,14 @@ Workflow публикует образ через временный `GITHUB_TOK
 Постоянные ключи, Yandex IAM-токен и пользовательские GitHub secrets для deployment
 не нужны. Job дополнительно проверяет, что ref равен `refs/heads/master`.
 
+Docker запускает BuildKit из `mirror.gcr.io/moby/buildkit:buildx-stable-1`.
+При сбое запуска workflow удаляет временный сборщик и один раз повторяет запуск
+с образом из Docker Hub. После запуска BuildKit читает
+[настройки зеркала](../.github/buildkitd.toml) и сначала запрашивает образы
+`docker/dockerfile:1` и `python:3.14-slim-bookworm` через `mirror.gcr.io`.
+Если зеркалу недоступен образ, BuildKit обращается к Docker Hub. Загрузка
+`uv` и публикация backend идут напрямую через GHCR.
+
 BuildKit собирает образ один раз, использует GitHub Actions cache и одной операцией
 публикует тег коммита и тег `master`. На сборку и публикацию отведено 35 минут.
 Новый production-run отменяет предыдущий.
