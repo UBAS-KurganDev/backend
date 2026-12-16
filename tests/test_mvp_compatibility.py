@@ -1,5 +1,6 @@
 """Stored payload compatibility and geographic validation before enqueue."""
 
+import hashlib
 import json
 import unittest
 from contextlib import closing
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from ubas_backend.main import create_app
 from ubas_backend.query_manager.ports import QueryRepository
+from ubas_backend.query_manager.repository import request_fingerprint
 from ubas_backend.query_manager.schemas import SubmitQueryRequest
 from ubas_backend.query_manager.service import QueryManager
 from ubas_backend.routing.catalog_models import CityRow
@@ -51,16 +53,47 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
                 original["route"]["stopover"]["tourism_score"],
             )
 
-    def test_openapi_request_is_exactly_four_fields_and_booking_links_are_hidden(self):
+    def test_openapi_adds_an_optional_transfer_mode_and_hides_booking_links(self):
         spec = create_app().openapi()
         schema = spec["components"]["schemas"]["RouteInput"]
         self.assertEqual(
-            set(schema["properties"]), {"origin", "destination", "date_from", "date_to"}
+            set(schema["properties"]),
+            {"origin", "destination", "date_from", "date_to", "max_transfers"},
         )
+        self.assertNotIn("max_transfers", schema["required"])
         self.assertFalse(schema["additionalProperties"])
         for name, definition in spec["components"]["schemas"].items():
             if name.startswith("TicketOffer") and not name.endswith("Input"):
                 self.assertNotIn("booking_url", definition["properties"])
+
+    def test_transfer_modes_have_distinct_fingerprints_and_keep_legacy_keys_valid(self):
+        request = RouteRequest(
+            origin="MOW",
+            destination="TYO",
+            date_from="2027-06-01",
+            date_to="2027-06-04",
+        )
+        legacy_payload = json.dumps(
+            request.model_dump(
+                mode="json", exclude={"max_transfers", "accepted_window_days"}
+            ),
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+        legacy = hashlib.sha256(legacy_payload.encode()).hexdigest()
+        self.assertEqual(request_fingerprint(request), legacy)
+        one = request_fingerprint(request.model_copy(update={"max_transfers": 1}))
+        two = request_fingerprint(request.model_copy(update={"max_transfers": 2}))
+        self.assertEqual(len({legacy, one, two}), 3)
+        self.assertEqual(
+            request_fingerprint(
+                request.model_copy(
+                    update={"max_transfers": 2, "accepted_window_days": 5}
+                )
+            ),
+            two,
+        )
 
     async def test_old_catalog_scores_are_normalized_without_overwriting(self):
         with TemporaryDirectory() as directory:

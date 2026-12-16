@@ -84,6 +84,18 @@ compose=(
   --profile worker
 )
 
+prepare_rollback() {
+  local previous_image previous_queue_format
+  "${compose[@]}" stop api worker || return 1
+  previous_image="$(sed -n 's/^UBAS_IMAGE=//p' "${rollback_dir}/.deploy.env")" || return 1
+  previous_queue_format="$(docker image inspect \
+    --format '{{ index .Config.Labels "org.ubas.request-window-snapshot" }}' \
+    "${previous_image}")" || return 1
+  if [[ "${previous_queue_format}" != "1" ]]; then
+    "${compose[@]}" run --rm --no-deps api python -m ubas_backend.query_manager.rollback || return 1
+  fi
+}
+
 "${compose[@]}" stop api worker || true
 if ! "${compose[@]}" up \
   --detach \
@@ -91,7 +103,14 @@ if ! "${compose[@]}" up \
   --remove-orphans \
   --wait \
   --wait-timeout 300; then
-  echo "Deployment failed; restoring the previous manifest and image" >&2
+  echo "Deployment failed; preparing to restore the previous manifest and image" >&2
+  rollback_ready=true
+  if [[ -f "${rollback_dir}/compose.yaml" ]] \
+    && [[ -f "${rollback_dir}/.deploy.env" ]] \
+    && ! prepare_rollback; then
+    rollback_ready=false
+    echo "Queue rollback preparation failed; restoring files without restarting services" >&2
+  fi
   for path in compose.yaml .deploy.env config/planner.json; do
     if [[ -e "${rollback_dir}/${path}" ]]; then
       install -D -m 0644 \
@@ -99,7 +118,8 @@ if ! "${compose[@]}" up \
         "${DEPLOY_ROOT}/${path}"
     fi
   done
-  if [[ -f "${rollback_dir}/compose.yaml" ]] \
+  if [[ "${rollback_ready}" == true ]] \
+    && [[ -f "${rollback_dir}/compose.yaml" ]] \
     && [[ -f "${rollback_dir}/.deploy.env" ]]; then
     rollback_compose=(
       docker compose

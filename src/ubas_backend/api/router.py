@@ -14,6 +14,7 @@ from ubas_backend.query_manager.schemas import (
     SubmitQueryResponse,
 )
 from ubas_backend.query_manager.service import QueryManager
+from ubas_backend.routing.config import SearchDateLimits
 from ubas_backend.routing.policy import InvalidRouteRequest
 from ubas_backend.routing.schemas import RouteInput, RouteRequest
 
@@ -25,6 +26,11 @@ def get_query_manager(request: Request) -> QueryManager:
 
 
 QueryManagerDep = Annotated[QueryManager, Depends(get_query_manager)]
+
+
+@router.get("/date-limits")
+async def get_search_date_limits(query_manager: QueryManagerDep) -> SearchDateLimits:
+    return query_manager.search_date_limits
 
 
 @router.post(
@@ -46,6 +52,7 @@ async def create_query(
                     destination=query.destination,
                     date_from=query.date_from,
                     date_to=query.date_to,
+                    max_transfers=query.max_transfers,
                 ),
                 idempotency_key=idempotency_key,
             )

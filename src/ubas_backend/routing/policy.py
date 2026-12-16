@@ -15,6 +15,14 @@ class RequestPolicy:
     def __init__(self, config: PlannerConfig) -> None:
         self.config = config
 
+    def window_days(self, max_transfers: int | None) -> int:
+        limits = self.config.search_date_limits
+        if max_transfers == 1:
+            return limits.one_transfer_max_days
+        if max_transfers == 2:
+            return limits.two_transfers_max_days
+        return 30
+
     def validate(
         self,
         request: RouteRequest,
@@ -22,8 +30,13 @@ class RequestPolicy:
         now: datetime | None = None,
         origin_timezone: str | None = None,
     ) -> None:
-        if (request.date_to - request.date_from).days + 1 > 30:
-            raise InvalidRouteRequest("Search date range must not exceed 30 days.")
+        max_days = request.accepted_window_days or self.window_days(
+            request.max_transfers
+        )
+        if (request.date_to - request.date_from).days + 1 > max_days:
+            raise InvalidRouteRequest(
+                f"Search date range must not exceed {max_days} days."
+            )
         if request.date_from < date.min + timedelta(days=2) or (
             request.date_to > date.max - timedelta(days=2)
         ):

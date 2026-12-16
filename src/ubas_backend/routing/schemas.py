@@ -185,6 +185,7 @@ class RouteInput(Model):
     destination: Code
     date_from: date
     date_to: date
+    max_transfers: int | None = Field(default=None, strict=True, ge=1, le=2)
 
     @model_validator(mode="after")
     def valid_dates_and_cities(self) -> Self:
@@ -205,8 +206,10 @@ class RouteRequest(RouteInput):
     limit: int = Field(ge=1, le=50, default=10)
     excluded_cities: tuple[Code, ...] = ()
     checked_baggage_required: bool = False
+    # Applied by the submission service and retained across worker restarts.
+    accepted_window_days: int | None = Field(default=None, ge=1)
     # Internal: True lets the source aggregate all city airports in one search.
-    # API requests always default to True; the 4-field MVP body is frozen.
+    # API requests always default to True.
     city_search: bool = True
     origin_airports: tuple[Code, ...] = ()
     destination_airports: tuple[Code, ...] = ()

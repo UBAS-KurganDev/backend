@@ -137,8 +137,9 @@ class RoutePlanner:
             self.policy.validate(request, now=current, origin_timezone=origin.timezone)
         diagnostics.phase = "tickets"
         selected_hubs = cities[2:]
+        max_segments = self.config.max_segments_for(request)
         middle_pairs: frozenset[tuple[str, str]] | None = None
-        if self.config.max_route_segments == 3 and len(selected_hubs) >= 2:
+        if max_segments == 3 and len(selected_hubs) >= 2:
             adjacency = await outgoing(self.topology, selected_hubs, self.config)
             selected = set(selected_hubs)
             middle_pairs = frozenset(
@@ -197,7 +198,7 @@ class RoutePlanner:
                 selected_hubs=cities[2:],
                 max_hubs=self.config.max_hubs,
                 limited=len(candidates) > len(cities),
-                max_route_segments=self.config.max_route_segments,
+                max_route_segments=max_segments,
             ),
             evaluated_candidates=diagnostics.evaluated,
             rejected=dict(diagnostics.rejected),

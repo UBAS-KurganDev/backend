@@ -34,9 +34,21 @@ from ubas_backend.query_manager.schemas import (
 from ubas_backend.routing.schemas import PlanResult, RouteRequest
 
 
+def _request_payload(request: RouteRequest) -> dict[str, object]:
+    payload = request.model_dump(mode="json")
+    # Legacy workers reject unknown fields, even when their values are null.
+    for field in ("max_transfers", "accepted_window_days"):
+        if payload[field] is None:
+            del payload[field]
+    return payload
+
+
 def request_fingerprint(request: RouteRequest) -> str:
+    payload = _request_payload(request)
+    # A server-side limit change does not change the body supplied by the caller.
+    payload.pop("accepted_window_days", None)
     encoded = json.dumps(
-        request.model_dump(mode="json"),
+        payload,
         ensure_ascii=False,
         separators=(",", ":"),
         sort_keys=True,
@@ -55,6 +67,27 @@ class PostgresQueryRepository:
         self._sessions = sessions
         self._lease_duration = lease_duration
         self._max_attempts = max_attempts
+
+    async def find_by_key(
+        self, key: str, request: RouteRequest
+    ) -> SubmitQueryResponse | None:
+        statement = (
+            select(
+                IdempotencyKeyRow.request_fingerprint,
+                RouteQueryRow.id,
+                RouteQueryRow.status,
+            )
+            .join(RouteQueryRow, IdempotencyKeyRow.query_id == RouteQueryRow.id)
+            .where(IdempotencyKeyRow.key == key)
+        )
+        async with self._sessions() as session:
+            row = (await session.execute(statement)).one_or_none()
+        if row is None:
+            return None
+        fingerprint, query_id, status = row
+        if fingerprint != request_fingerprint(request):
+            raise IdempotencyConflictError
+        return SubmitQueryResponse(query_id=query_id, status=status, reused=True)
 
     async def submit(self, request: SubmitQueryRequest) -> SubmitQueryResponse:
         fingerprint = request_fingerprint(request.request)
@@ -117,7 +150,7 @@ class PostgresQueryRepository:
                 insert(RouteQueryRow)
                 .values(
                     id=uuid4(),
-                    request_json=request.request.model_dump(mode="json"),
+                    request_json=_request_payload(request.request),
                     request_fingerprint=fingerprint,
                     status="queued",
                     available_at=func.now(),

@@ -41,6 +41,7 @@ RUN case "$UBAS_AGENT_HEADLESS" in \
     && chmod -R a+rX /opt/playwright
 
 FROM browser-runtime AS runtime
+LABEL org.ubas.request-window-snapshot="1"
 
 COPY --from=application-builder /wheels/ /tmp/wheels/
 RUN /usr/local/bin/python -m pip --python /opt/venv install --no-deps --no-index /tmp/wheels/*.whl \

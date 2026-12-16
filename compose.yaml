@@ -20,6 +20,8 @@ x-application: &application
     # API persists this limit when submitting a job; workers honor that value.
     UBAS_WORKER_MAX_ATTEMPTS: ${UBAS_WORKER_MAX_ATTEMPTS:-3}
     UBAS_PLANNER_CONFIG_PATH: ${UBAS_PLANNER_CONFIG_PATH:-}
+    UBAS_SEARCH_MAX_DAYS_ONE_TRANSFER: ${UBAS_SEARCH_MAX_DAYS_ONE_TRANSFER:-}
+    UBAS_SEARCH_MAX_DAYS_TWO_TRANSFERS: ${UBAS_SEARCH_MAX_DAYS_TWO_TRANSFERS:-}
     # API also needs origin geography to validate local dates before enqueueing.
     UBAS_CATALOG_PATH: ${UBAS_CATALOG_PATH:-./var/catalog.sqlite3}
   volumes:
