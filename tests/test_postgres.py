@@ -181,7 +181,7 @@ class PostgresTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(InvalidRouteRequest):
             await QueryManager(self.repo, reduced).submit_query(request)
         claim = await self.repo.claim_next()
-        self.assertEqual(claim.request.accepted_window_days, 5)
+        self.assertEqual(claim.request.accepted_window_days, 15)
         reduced.validate(claim.request)
 
     async def test_post_replays_existing_key_after_window_limit_reduction(self):

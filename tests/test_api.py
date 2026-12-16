@@ -89,7 +89,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         await self.assert_rejected(currency="USD")
 
     async def test_transfer_mode_sets_the_inclusive_window_and_reaches_the_queue(self):
-        for mode, days in [(1, 15), (2, 5)]:
+        for mode, days in [(1, 25), (2, 15)]:
             with self.subTest(mode=mode):
                 status, _, repo = await self.post(max_transfers=mode, days=days)
                 self.assertEqual(status, 202)

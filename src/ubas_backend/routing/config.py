@@ -11,8 +11,8 @@ type ExchangeRate = Annotated[Decimal, Field(gt=0, allow_inf_nan=False)]
 
 
 class SearchDateLimits(Model):
-    one_transfer_max_days: int = Field(ge=1, le=30, default=15)
-    two_transfers_max_days: int = Field(ge=1, le=30, default=5)
+    one_transfer_max_days: int = Field(ge=1, le=30, default=25)
+    two_transfers_max_days: int = Field(ge=1, le=30, default=15)
 
 
 class PlannerConfig(Model):
