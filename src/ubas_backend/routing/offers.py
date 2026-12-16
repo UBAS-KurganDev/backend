@@ -132,18 +132,16 @@ class TicketSearch:
         offers: list[TicketOffer] = []
         segments: dict[FlightSegment, FlightSegment] = {}
         calls = 0
-        stopped = False
 
         async def consume(batch: Iterator[FlightQuery]) -> None:
-            nonlocal calls, stopped
-            while not stopped:
+            nonlocal calls
+            while diagnostics.within_budget:
                 # No await between claiming a query and reserving its budget.
                 query = next(batch, None)
                 if query is None:
                     return
                 if calls >= self.config.max_provider_queries:
                     diagnostics.partial("provider_query_limit")
-                    stopped = True
                     return
                 calls += 1
                 response = await self._search(query, diagnostics)
@@ -169,10 +167,9 @@ class TicketSearch:
                         continue
                     if counts.get(root, 0) >= self.config.max_offers_per_search:
                         diagnostics.partial("offers_per_search_limit")
-                        break
+                        return
                     if len(offers) >= self.config.max_total_offers:
                         diagnostics.partial("total_offer_limit")
-                        stopped = True
                         return
                     # Keep all distinct response occurrences, even identical offers.
                     shared = tuple(

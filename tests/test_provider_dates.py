@@ -2,6 +2,7 @@
 
 import unittest
 from datetime import timedelta
+from pathlib import Path
 
 from planner_fixtures import (
     NOW,
@@ -142,10 +143,39 @@ class ProviderDatesTests(unittest.IsolatedAsyncioTestCase):
 
         diagnostics = SearchDiagnostics()
         found = await TicketSearch(
-            Offers(), PlannerConfig(max_offers_per_search=2)
-        ).collect((query(0), query(1), query(2)), REQUEST, diagnostics, now=NOW)
+            Offers(), PlannerConfig(max_offers_per_search=2, max_concurrent_queries=1)
+        ).collect((query(i) for i in range(10)), REQUEST, diagnostics, now=NOW)
         self.assertEqual(len(found), 2)
-        self.assertIn("offers_per_search_limit", diagnostics.warnings)
+        self.assertEqual(diagnostics.queries_started, 3)
+        self.assertEqual(diagnostics.budget_failure, "offers_per_search_limit")
+
+    async def test_dense_onward_pair_fits_all_padded_dates(self):
+        class DensePair:
+            async def search(self, query):
+                offset = (query.departure_date - START.date()).days * 24
+                item = offer(offset, [segment("BBB", "ZZZ", offset)])
+                return FlightSearchResult(offers=(item,) * query.limit)
+
+        path = Path(__file__).resolve().parents[1] / "config" / "planner.json"
+        config = PlannerConfig.model_validate_json(path.read_text(encoding="utf-8"))
+        for days, transfers in ((15, 2), (25, 1), (30, None)):
+            with self.subTest(days=days):
+                request = REQUEST.model_copy(
+                    update={
+                        "date_to": REQUEST.date_from + timedelta(days=days - 1),
+                        "max_transfers": transfers,
+                    }
+                )
+                queries = build_queries(request, ("AAA", "ZZZ", "BBB"), config)
+                diagnostics = SearchDiagnostics()
+                found = await TicketSearch(DensePair(), config).collect(
+                    (q for q in queries if q.origin == "BBB"),
+                    request,
+                    diagnostics,
+                    now=NOW,
+                )
+                self.assertTrue(diagnostics.complete)
+                self.assertEqual(len(found), (days + 4) * 300)
 
     async def test_planner_matches_exhaustive_routes_with_daily_provider(self):
         offers = [offer(i, [segment("AAA", "ZZZ", i * 24)], 100 - i) for i in range(6)]

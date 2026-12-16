@@ -30,9 +30,18 @@ from ubas_backend.routing.search import RouteSearch
 class IncompleteSearchError(Exception):
     """The search exceeded a budget or lacks coverage for an empty result."""
 
-    def __init__(self, warnings: tuple[str, ...]) -> None:
-        self.warnings = warnings
-        super().__init__("Search did not finish: " + ", ".join(warnings))
+    def __init__(
+        self, warnings: tuple[str, ...], *, reason: str = "incomplete_provider"
+    ) -> None:
+        self.reason = reason
+        self.warnings = tuple(dict.fromkeys(warnings))
+        super().__init__(f"Search could not finish: {reason}")
+
+    @classmethod
+    def from_diagnostics(cls, diagnostics: SearchDiagnostics) -> IncompleteSearchError:
+        reason = diagnostics.budget_failure or diagnostics.source_failure
+        assert reason is not None
+        return cls(tuple(diagnostics.warnings), reason=reason)
 
 
 class RoutePlanner:
@@ -97,7 +106,7 @@ class RoutePlanner:
         except TimeoutError as error:
             outcome = "timeout"
             diagnostics.partial("search_timeout")
-            raise IncompleteSearchError(("search_timeout",)) from error
+            raise IncompleteSearchError.from_diagnostics(diagnostics) from error
         except asyncio.CancelledError:
             outcome = "cancelled"
             raise
@@ -124,14 +133,14 @@ class RoutePlanner:
             self.topology, request, self.config, diagnostics
         )
         if not diagnostics.complete:
-            raise IncompleteSearchError(tuple(diagnostics.warnings))
+            raise IncompleteSearchError.from_diagnostics(diagnostics)
         diagnostics.phase = "tourism"
         profiles = await self._profiles(candidates, diagnostics)
         cities = await select_cities(
             self.topology, candidates, profiles, self.config, diagnostics
         )
         if not diagnostics.complete:
-            raise IncompleteSearchError(tuple(diagnostics.warnings))
+            raise IncompleteSearchError.from_diagnostics(diagnostics)
         origin = profiles.get(request.origin)
         if origin:
             self.policy.validate(request, now=current, origin_timezone=origin.timezone)
@@ -160,7 +169,7 @@ class RoutePlanner:
             middle_pairs=middle_pairs,
         )
         if not diagnostics.within_budget:
-            raise IncompleteSearchError(tuple(diagnostics.warnings))
+            raise IncompleteSearchError.from_diagnostics(diagnostics)
         if origin is None:
             origin_airports = {
                 offer.segments[0].origin
@@ -189,7 +198,7 @@ class RoutePlanner:
         if not diagnostics.within_budget or (
             not ranked and not diagnostics.source_complete
         ):
-            raise IncompleteSearchError(tuple(dict.fromkeys(diagnostics.warnings)))
+            raise IncompleteSearchError.from_diagnostics(diagnostics)
         return PlanResult(
             routes=ranked,
             searched_cities=cities,
