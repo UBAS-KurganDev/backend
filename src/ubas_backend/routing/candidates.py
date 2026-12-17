@@ -36,6 +36,12 @@ def local_date(segment: FlightSegment, *, arrival: bool = False) -> datetime:
     return instant.astimezone(ZoneInfo(airport.timezone))
 
 
+def connection_seconds(first: FlightSegment, second: FlightSegment) -> float:
+    return (
+        second.departure_at.astimezone(UTC) - first.arrival_at.astimezone(UTC)
+    ).total_seconds()
+
+
 class CandidateBuilder:
     def __init__(
         self,
@@ -48,6 +54,23 @@ class CandidateBuilder:
         self.profiles = profiles
         self.costs = costs
         self.visas = visas
+
+    def connection_rejection(
+        self, first: FlightSegment, second: FlightSegment
+    ) -> CandidateRejection | None:
+        if first.destination.city_code != second.origin.city_code:
+            return CandidateRejection.STRUCTURE
+        seconds = connection_seconds(first, second)
+        if seconds <= 0:
+            return CandidateRejection.CHRONOLOGY
+        if first.destination.code != second.origin.code and seconds < 2 * 3600:
+            return CandidateRejection.AIRPORT_CHANGE_TOO_SHORT
+        if seconds >= 12 * 3600:
+            profile = self.profiles.get(first.destination.city_code)
+            score = profile.tourism_score if profile else 0
+            if score < self.config.tourism_threshold:
+                return CandidateRejection.TOURISM
+        return None
 
     def stopovers(
         self,
@@ -62,20 +85,10 @@ class CandidateBuilder:
         for (left_ticket, first), (right_ticket, second) in zip(
             indexed, indexed[1:], strict=False
         ):
-            if first.destination.city_code != second.origin.city_code:
-                return CandidateRejection.STRUCTURE
-            seconds = (
-                second.departure_at.astimezone(UTC) - first.arrival_at.astimezone(UTC)
-            ).total_seconds()
-            if seconds <= 0:
-                return CandidateRejection.CHRONOLOGY
-            airport_change = first.destination.code != second.origin.code
-            if airport_change and seconds < 2 * 3600:
-                return CandidateRejection.AIRPORT_CHANGE_TOO_SHORT
+            rejection = self.connection_rejection(first, second)
+            if rejection is not None:
+                return rejection
             profile = self.profiles.get(first.destination.city_code)
-            score = profile.tourism_score if profile else 0
-            if seconds >= 12 * 3600 and score < self.config.tourism_threshold:
-                return CandidateRejection.TOURISM
             result.append(
                 Stopover(
                     city_code=first.destination.city_code,
@@ -83,9 +96,9 @@ class CandidateBuilder:
                     departure_airport=second.origin,
                     arrival_at=first.arrival_at,
                     departure_at=second.departure_at,
-                    duration_hours=seconds / 3600,
-                    tourism_score=score,
-                    airport_change=airport_change,
+                    duration_hours=connection_seconds(first, second) / 3600,
+                    tourism_score=profile.tourism_score if profile else 0,
+                    airport_change=first.destination.code != second.origin.code,
                     self_transfer=left_ticket != right_ticket,
                 )
             )
@@ -97,6 +110,8 @@ class CandidateBuilder:
         request: RouteRequest,
         now: datetime,
         occurrence: tuple[int, ...] = (),
+        *,
+        ticket_prices: tuple[Decimal, ...] | None = None,
     ) -> RouteCandidate | CandidateRejection:
         segments = tuple(segment for ticket in tickets for segment in ticket.segments)
         if not 1 <= len(segments) <= self.config.max_segments_for(request):
@@ -121,7 +136,15 @@ class CandidateBuilder:
             return stops
         costs: list[CostComponent] = []
         for index, ticket in enumerate(tickets):
-            costs.append(self.costs.component(f"ticket:{index}", ticket.total_price))
+            costs.append(
+                self.costs.component(
+                    f"ticket:{index}",
+                    ticket.total_price,
+                    converted=ticket_prices[index]
+                    if ticket_prices is not None
+                    else None,
+                )
+            )
             costs.extend(
                 self.costs.component(
                     f"ticket:{index}:{reason}", None, unknown_reason=reason

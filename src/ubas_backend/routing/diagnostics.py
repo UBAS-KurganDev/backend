@@ -50,6 +50,16 @@ class SearchDiagnostics:
     offers_accepted: int = 0
     search_nodes: int = 0
     routes_valid: int = 0
+    frontier_peak: int = 0
+    frontier_pushes: int = 0
+    frontier_pops: int = 0
+    paths_created: int = 0
+    continuations_checked: int = 0
+    continuations_pruned: int = 0
+    index_build_seconds: float = 0.0
+    route_search_seconds: float = 0.0
+    time_to_first_route: float | None = None
+    time_to_top_10: float | None = None
 
     def log(self, outcome: str) -> None:
         logger.info(
@@ -77,6 +87,16 @@ class SearchDiagnostics:
                     "search_nodes": self.search_nodes,
                     "evaluated_candidates": self.evaluated,
                     "routes_valid": self.routes_valid,
+                    "frontier_peak": self.frontier_peak,
+                    "frontier_pushes": self.frontier_pushes,
+                    "frontier_pops": self.frontier_pops,
+                    "paths_created": self.paths_created,
+                    "continuations_checked": self.continuations_checked,
+                    "continuations_pruned": self.continuations_pruned,
+                    "index_build_seconds": self.index_build_seconds,
+                    "route_search_seconds": self.route_search_seconds,
+                    "time_to_first_route": self.time_to_first_route,
+                    "time_to_top_10": self.time_to_top_10,
                     "rejected": dict(self.rejected),
                     "warnings": dict(Counter(self.warnings)),
                 }
@@ -124,6 +144,10 @@ class SearchDiagnostics:
     @property
     def complete(self) -> bool:
         return self.within_budget and self.source_complete
+
+    def prune(self, positions: int) -> None:
+        self.continuations_pruned += positions
+        self.rejected["price_bound"] += positions
 
     def source_gap(self, message: str) -> None:
         self.source_failure = self.source_failure or message

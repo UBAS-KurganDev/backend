@@ -1,21 +1,15 @@
-"""Best-first search with an admissible price bound and UTC departure indexes."""
+"""Lazy best-first search over shared, price-ordered ticket continuations."""
 
 import asyncio
 import heapq
-from bisect import bisect_right
-from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
-from itertools import count
+from time import monotonic
 
-from ubas_backend.routing.candidates import (
-    CandidateBuilder,
-    CandidateRejection,
-    local_date,
-)
+from ubas_backend.routing.candidates import CandidateBuilder, CandidateRejection
 from ubas_backend.routing.config import PlannerConfig
-from ubas_backend.routing.costs import CostCalculator
+from ubas_backend.routing.continuations import DepartureIndex, Departures, build_index
 from ubas_backend.routing.diagnostics import SearchDiagnostics
 from ubas_backend.routing.schemas import RankedRoute, RouteRequest, TicketOffer
 from ubas_backend.routing.selection import CheapestResults
@@ -24,45 +18,74 @@ from ubas_backend.routing.selection import CheapestResults
 @dataclass(frozen=True, slots=True)
 class Path:
     indices: tuple[int, ...]
-    tickets: tuple[TicketOffer, ...]
-    segment_count: int
     ticket_cost: Decimal
+    remaining: int
+    arrival: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class Continuation:
+    parent: Path
+    departures: Departures
+    position: int
 
     @property
-    def city(self) -> str:
-        return self.tickets[-1].segments[-1].destination.city_code
-
-    @property
-    def arrival(self) -> datetime:
-        return self.tickets[-1].segments[-1].arrival_at.astimezone(UTC)
+    def pending(self) -> int:
+        return len(self.departures.entries) - self.position
 
 
-def price_bounds(
-    offers: tuple[TicketOffer, ...],
-    destination: str,
-    costs: CostCalculator,
-    max_segments: int,
-) -> list[dict[str, Decimal]]:
-    """Minimum ticket cost with <= r flight segments, ignoring all times/visas.
+class Frontier:
+    """One head per unfinished sequence of siblings, including the origin."""
 
-    Relaxing constraints can only decrease the minimum. An atomic through ticket
-    consumes all its segments but charges its fare once. Missing prices are zero.
-    """
-    bounds: list[dict[str, Decimal]] = [{destination: Decimal(0)}]
-    for remaining in range(1, max_segments + 1):
-        current = dict(bounds[-1])
-        for offer in offers:
-            size = len(offer.segments)
-            if size > remaining:
-                continue
-            origin = offer.segments[0].origin.city_code
-            target = offer.segments[-1].destination.city_code
-            tail = bounds[remaining - size].get(target)
-            if tail is not None:
-                price = costs.ticket_amount(offer) + tail
-                current[origin] = min(current.get(origin, Decimal("Infinity")), price)
-        bounds.append(current)
-    return bounds
+    def __init__(self, config: PlannerConfig, diagnostics: SearchDiagnostics) -> None:
+        self.config = config
+        self.diagnostics = diagnostics
+        self.heap: list[tuple[Decimal, int, int, Continuation]] = []
+
+    def schedule(
+        self,
+        parent: Path,
+        departures: Departures,
+        start: int,
+        threshold: Decimal,
+    ) -> None:
+        position = departures.next_after(start, parent.arrival)
+        if position is None:
+            return
+        bound = parent.ticket_cost + departures.entries[position][0]
+        cursor = Continuation(parent, departures, position)
+        if bound > threshold:
+            self.diagnostics.prune(cursor.pending)
+            return
+        if len(self.heap) >= self.config.max_frontier:
+            self.diagnostics.partial("frontier_limit")
+            return
+        # On equal bounds visit deeper prefixes first. This does not rank results.
+        self.diagnostics.frontier_pushes += 1
+        heapq.heappush(
+            self.heap,
+            (bound, parent.remaining, self.diagnostics.frontier_pushes, cursor),
+        )
+        self.diagnostics.frontier_peak = max(
+            self.diagnostics.frontier_peak, len(self.heap)
+        )
+
+    def pop(self, threshold: Decimal) -> tuple[Path, int] | None:
+        if not self.heap:
+            return None
+        # A price proof takes precedence even when the last node spent the budget.
+        if self.heap[0][0] > threshold:
+            self.diagnostics.prune(sum(item[3].pending for item in self.heap))
+            return None
+        if self.diagnostics.search_nodes >= self.config.max_search_nodes:
+            self.diagnostics.partial("search_node_limit")
+            return None
+        _, _, _, cursor = heapq.heappop(self.heap)
+        self.diagnostics.frontier_pops += 1
+        self.diagnostics.search_nodes += 1
+        # Advance siblings even if this ticket fails the connection check.
+        self.schedule(cursor.parent, cursor.departures, cursor.position + 1, threshold)
+        return cursor.parent, cursor.departures.entries[cursor.position][1]
 
 
 class RouteSearch:
@@ -77,103 +100,99 @@ class RouteSearch:
         diagnostics: SearchDiagnostics,
         now: datetime,
     ) -> tuple[RankedRoute, ...]:
-        by_city: dict[str, list[tuple[datetime, int]]] = defaultdict(list)
-        for index, offer in enumerate(offers):
-            by_city[offer.segments[0].origin.city_code].append(
-                (offer.segments[0].departure_at.astimezone(UTC), index)
+        started = monotonic()
+        try:
+            index = await build_index(offers, request, self.builder, diagnostics, now)
+        finally:
+            diagnostics.index_build_seconds = monotonic() - started
+        try:
+            return await self._traverse(index, request, diagnostics, now, started)
+        finally:
+            diagnostics.route_search_seconds = (
+                monotonic() - started - diagnostics.index_build_seconds
             )
-        for items in by_city.values():
-            items.sort()
-        departures = {
-            city: [item[0] for item in items] for city, items in by_city.items()
-        }
-        max_segments = self.config.max_segments_for(request)
-        bounds = price_bounds(
-            offers, request.destination, self.builder.costs, max_segments
-        )
-        prices = [self.builder.costs.ticket_amount(offer) for offer in offers]
-        frontier: list[tuple[Decimal, int, Path]] = []
-        sequence = count()
+
+    async def _traverse(
+        self,
+        index: DepartureIndex,
+        request: RouteRequest,
+        diagnostics: SearchDiagnostics,
+        now: datetime,
+        started: float,
+    ) -> tuple[RankedRoute, ...]:
         results = CheapestResults()
+        depth = self.config.max_segments_for(request)
+        first = index.groups.get((request.origin, depth))
+        if first is None:
+            return ()
+        frontier = Frontier(self.config, diagnostics)
+        frontier.schedule(
+            Path((), Decimal(0), depth, None), first, 0, results.threshold
+        )
 
-        def push(path: Path) -> bool:
-            if path.segment_count > max_segments:
-                return True
-            tail = bounds[max_segments - path.segment_count].get(path.city)
-            if tail is None:
-                diagnostics.rejected["unreachable_destination"] += 1
-                return True
-            bound = path.ticket_cost + tail
-            # Ties have no prescribed secondary ordering, but strict comparison
-            # retains them until enough actual complete candidates have been found.
-            if bound > results.threshold:
-                diagnostics.rejected["price_bound"] += 1
-                return True
-            stops = self.builder.stopovers(path.tickets)
-            if isinstance(stops, CandidateRejection):
-                diagnostics.rejected[stops.value] += 1
-                return True
-            if len(frontier) >= self.config.max_frontier:
-                diagnostics.partial("frontier_limit")
-                return False
-            heapq.heappush(frontier, (bound, next(sequence), path))
-            return True
+        while diagnostics.within_budget:
+            head = frontier.pop(results.threshold)
+            if head is None:
+                break
+            if diagnostics.search_nodes % 64 == 0:
+                await asyncio.sleep(0)
+            parent, i = head
+            ticket = index.offers[i]
+            diagnostics.continuations_checked += 1
+            if parent.indices:
+                last = index.offers[parent.indices[-1]].segments[-1]
+                rejection = self.builder.connection_rejection(last, ticket.segments[0])
+                if rejection is not None:
+                    diagnostics.rejected[rejection.value] += 1
+                    continue
 
-        for _, index in by_city.get(request.origin, []):
-            offer = offers[index]
-            if (
-                request.date_from
-                <= local_date(offer.segments[0]).date()
-                <= request.date_to
-            ):
-                push(Path((index,), (offer,), len(offer.segments), prices[index]))
-            if index % 64 == 0:
-                await asyncio.sleep(0)
-            if not diagnostics.within_budget:
-                break
-        nodes = 0
-        while frontier and diagnostics.within_budget:
-            lower, _, path = heapq.heappop(frontier)
-            if lower > results.threshold:
-                diagnostics.rejected["price_bound"] += 1 + len(frontier)
-                break
-            if nodes >= self.config.max_search_nodes:
-                diagnostics.partial("search_node_limit")
-                break
-            nodes += 1
-            diagnostics.search_nodes = nodes
-            if nodes % 64 == 0:
-                await asyncio.sleep(0)
-            if path.city == request.destination:
+            indices = (*parent.indices, i)
+            end = ticket.segments[-1]
+            target = end.destination.city_code
+            if target == request.destination:
                 if diagnostics.evaluated >= self.config.max_candidates:
                     diagnostics.partial("candidate_limit")
                     break
-                diagnostics.evaluated += 1
-                candidate = self.builder.build(path.tickets, request, now, path.indices)
-                if isinstance(candidate, CandidateRejection):
-                    diagnostics.rejected[candidate.value] += 1
-                else:
-                    diagnostics.routes_valid += 1
-                    results.add(candidate)
-            if path.segment_count == max_segments:
+                self._evaluate(
+                    index, indices, request, now, results, diagnostics, started
+                )
                 continue
-            items = by_city.get(path.city, [])
-            start = bisect_right(departures.get(path.city, []), path.arrival)
-            for offset in range(start, len(items)):
-                _, index = items[offset]
-                offer = offers[index]
-                size = path.segment_count + len(offer.segments)
-                if size <= max_segments:
-                    admitted = push(
-                        Path(
-                            (*path.indices, index),
-                            (*path.tickets, offer),
-                            size,
-                            path.ticket_cost + prices[index],
-                        )
-                    )
-                    if not admitted:
-                        break
-                if offset % 64 == 0:
-                    await asyncio.sleep(0)
+
+            left = parent.remaining - len(ticket.segments)
+            path = Path(
+                indices,
+                parent.ticket_cost + index.prices[i],
+                left,
+                end.arrival_at.astimezone(UTC),
+            )
+            diagnostics.paths_created += 1
+            frontier.schedule(path, index.groups[target, left], 0, results.threshold)
         return results.routes
+
+    def _evaluate(
+        self,
+        index: DepartureIndex,
+        indices: tuple[int, ...],
+        request: RouteRequest,
+        now: datetime,
+        results: CheapestResults,
+        diagnostics: SearchDiagnostics,
+        started: float,
+    ) -> None:
+        diagnostics.evaluated += 1
+        candidate = self.builder.build(
+            tuple(index.offers[j] for j in indices),
+            request,
+            now,
+            indices,
+            ticket_prices=tuple(index.prices[j] for j in indices),
+        )
+        if isinstance(candidate, CandidateRejection):
+            diagnostics.rejected[candidate.value] += 1
+            return
+        results.add(candidate)
+        diagnostics.routes_valid += 1
+        if diagnostics.routes_valid == 1:
+            diagnostics.time_to_first_route = monotonic() - started
+        if diagnostics.routes_valid == 10:
+            diagnostics.time_to_top_10 = monotonic() - started
