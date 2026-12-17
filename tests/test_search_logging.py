@@ -5,7 +5,16 @@ import json
 import unittest
 from unittest.mock import patch
 
-from planner_fixtures import NOW, REQUEST, Cities, Geography, Provider, Topology
+from planner_fixtures import (
+    NOW,
+    REQUEST,
+    Cities,
+    Geography,
+    Provider,
+    Topology,
+    offer,
+    segment,
+)
 
 from ubas_backend.routing.config import PlannerConfig
 from ubas_backend.routing.diagnostics import (
@@ -128,6 +137,22 @@ class LoggingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(diagnostics.queries_incomplete, 1)
         self.assertEqual(diagnostics.queries_cancelled, 1)
         self.assertEqual(SearchDiagnostics().queries_started, 0)
+
+    async def test_final_log_includes_lazy_frontier_and_time_to_results(self):
+        offers = [offer(i, [segment("AAA", "ZZZ")], i) for i in range(12)]
+        planner = RoutePlanner(Provider(offers), Topology(offers), Cities())
+        with self.assertLogs("ubas_backend.routing.diagnostics", level="INFO") as logs:
+            await planner.plan(REQUEST, now=NOW)
+        final = json.loads(logs.records[-1].getMessage().split("planner_progress ")[1])
+        self.assertEqual(final["frontier_peak"], 1)
+        self.assertEqual(final["frontier_pops"], 10)
+        self.assertEqual(final["frontier_pushes"], 11)
+        self.assertEqual(final["continuations_checked"], 10)
+        self.assertEqual(final["continuations_pruned"], 2)
+        self.assertEqual(final["paths_created"], 0)
+        self.assertLessEqual(final["index_build_seconds"], final["time_to_first_route"])
+        self.assertLessEqual(final["time_to_first_route"], final["time_to_top_10"])
+        self.assertGreater(final["route_search_seconds"], 0)
 
     async def test_planner_publishes_progress_snapshots(self):
         snapshots: list[SearchProgress] = []

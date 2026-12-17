@@ -17,6 +17,9 @@ class CostCalculator:
     def __init__(self, config: PlannerConfig) -> None:
         self.rates = config.rub_rates
 
+    def _convert(self, amount: Money, rate: Decimal) -> Decimal:
+        return (amount.amount * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
     def component(
         self,
         key: str,
@@ -24,18 +27,17 @@ class CostCalculator:
         *,
         visa: bool = False,
         unknown_reason: str | None = None,
+        converted: Decimal | None = None,
     ) -> CostComponent:
         rate = self.rates.get(amount.currency) if amount else None
-        rub = (
-            (amount.amount * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            if amount is not None and rate is not None
-            else None
-        )
+        rub = None
         reason = unknown_reason
         if amount is None:
             reason = reason or "amount_unknown"
         elif rate is None:
             reason = f"exchange_rate_unknown:{amount.currency}"
+        else:
+            rub = converted if converted is not None else self._convert(amount, rate)
         return CostComponent(
             key=key,
             kind="visa" if visa else "ticket",
@@ -46,7 +48,10 @@ class CostCalculator:
 
     def ticket_amount(self, ticket: TicketOffer) -> Decimal:
         # Used by the lower bound too: missing costs contribute zero, without a penalty.
-        return self.component("ticket", ticket.total_price).rub_amount or Decimal(0)
+        amount = ticket.total_price
+        if amount is None or (rate := self.rates.get(amount.currency)) is None:
+            return Decimal(0)
+        return self._convert(amount, rate)
 
 
 class CatalogVisaCosts:

@@ -29,7 +29,16 @@ from ubas_backend.routing.planner import IncompleteSearchError, RoutePlanner
 from ubas_backend.routing.search import RouteSearch
 
 
-def exhaustive(offers, profiles, threshold=60, max_segments=3, request=REQUEST):
+def exhaustive(
+    offers,
+    profiles,
+    threshold=60,
+    max_segments=3,
+    request=REQUEST,
+    *,
+    visa_fees=None,
+    valid_tickets=None,
+):
     scores = {item.city_code: item.tourism_score for item in profiles}
     found = []
     # Independent enumeration: no production builder, bound, index or selector.
@@ -81,8 +90,13 @@ def exhaustive(offers, profiles, threshold=60, max_segments=3, request=REQUEST):
                     valid = False
                     break
             if valid:
+                if valid_tickets is not None:
+                    valid_tickets.append(tickets)
+                stops = {part.destination.city_code for part in parts[:-1]}
+                visa_cost = sum(visa_fees[c] for c in stops) if visa_fees else 0
                 found.append(
-                    sum(
+                    visa_cost
+                    + sum(
                         (
                             item.total_price.amount if item.total_price else Decimal(0)
                             for item in tickets
@@ -175,7 +189,6 @@ class SearchTests(unittest.IsolatedAsyncioTestCase):
         for changes in (
             {"max_candidates": 1},
             {"max_search_nodes": 1},
-            {"max_frontier": 1},
             {"max_provider_queries": 1},
             {"max_total_offers": 1},
             {"max_offers_per_search": 1},
@@ -185,6 +198,26 @@ class SearchTests(unittest.IsolatedAsyncioTestCase):
                 self.assertRaises(IncompleteSearchError),
             ):
                 await plan(offers, config=PlannerConfig(**changes))
+
+    async def test_one_slot_handles_siblings_but_not_two_open_prefixes(self):
+        config = PlannerConfig(max_frontier=1)
+        direct = [offer(i, [segment("AAA", "ZZZ")], i + 10) for i in range(12)]
+        result = await plan(direct, config=config)
+        self.assertEqual(len(result.routes), 10)
+        via = [
+            offer("first", [segment("AAA", "BBB")], 1),
+            offer("last", [segment("BBB", "ZZZ", 5)], 1),
+        ]
+        with self.assertRaisesRegex(IncompleteSearchError, "frontier_limit"):
+            await plan(direct + via, config=config)
+
+    async def test_equal_bound_is_still_open_at_candidate_limit(self):
+        ticket = offer("same", [segment("AAA", "ZZZ")], 1)
+        config = PlannerConfig(max_candidates=10)
+        exact = await plan([ticket] * 10, config=config)
+        self.assertEqual(len(exact.routes), 10)
+        with self.assertRaisesRegex(IncompleteSearchError, "candidate_limit"):
+            await plan([ticket] * 11, config=config)
 
     async def test_discovery_budget_is_not_reported_as_complete(self):
         offers = [
