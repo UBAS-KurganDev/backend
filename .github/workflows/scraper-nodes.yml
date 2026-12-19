@@ -116,5 +116,5 @@ jobs:
             echo
             printf '`UBAS_AGENT_NODE_URLS=%s`\n' "$(terraform output -raw worker_node_urls)"
             echo
-            echo 'Check /healthz from the worker VPC before updating the worker.'
+            echo 'Queue mode ignores these URLs. Check the proxy IP allowlist and /healthz (revision, queue=enabled). See docs/deployment.md.'
           } >> "${GITHUB_STEP_SUMMARY}"

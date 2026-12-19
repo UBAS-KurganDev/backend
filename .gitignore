@@ -47,7 +47,6 @@ var/
 crash.log
 crash.*.log
 
-# Generated catalogs (prepare demo data with routing.demo --catalog).
-var/*.sqlite3
-var/*.sqlite3-*
-var/topology/
+# Local worktrees and the private bootstrap archive
+/.tmp/
+/ubas-locals.zip

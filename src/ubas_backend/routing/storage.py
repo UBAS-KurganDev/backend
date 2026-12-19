@@ -75,12 +75,7 @@ class SqliteCatalog:
                         set_={"profile_json": statement.excluded.profile_json},
                     )
                 )
-            for link in data.links:
-                session.execute(
-                    insert(FlightLinkRow)
-                    .values(origin=link.origin, destination=link.destination)
-                    .on_conflict_do_nothing()
-                )
+            _insert_links(session, data.links)
 
     def replace_topology(self, data: CatalogData, origins: tuple[str, ...]) -> None:
         """Replace only covered origins atomically; preserve existing city profiles."""
@@ -104,12 +99,16 @@ class SqliteCatalog:
                         FlightLinkRow.origin.in_(origins[offset : offset + 500])
                     )
                 )
-            for link in data.links:
-                session.execute(
-                    insert(FlightLinkRow)
-                    .values(origin=link.origin, destination=link.destination)
-                    .on_conflict_do_nothing()
-                )
+            _insert_links(session, data.links)
+
+
+def _insert_links(session: Session, links: tuple[FlightLink, ...]) -> None:
+    for link in links:
+        session.execute(
+            insert(FlightLinkRow)
+            .values(origin=link.origin, destination=link.destination)
+            .on_conflict_do_nothing()
+        )
 
 
 def _read_engine(path: Path) -> Engine:
