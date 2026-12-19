@@ -2,9 +2,15 @@
 
 Backend разворачивается на одной минимальной VM в Yandex Cloud. Образы хранятся
 в публичном GitHub Container Registry: `ghcr.io/ubas-kurgandev/backend`.
-Workflow [deploy.yml](../.github/workflows/deploy.yml) запускается после push в
-`master` или вручную на `master`, собирает образ с неизменяемым тегом полного Git
+Workflow [deploy.yml](../.github/workflows/deploy.yml) запускается при изменениях в `master`
+или вручную на `master`, собирает образ с неизменяемым тегом полного Git
 SHA, публикует его и обновляет API и worker через Docker Compose.
+
+Автодеплой пропускается, если все изменения входят в `paths-ignore`
+(`deployment/terraform/**`, `docs/**`, корневые `README.md` и `AGENTS.md`).
+CI и деплой запускаются независимо. Перед слиянием проверьте Quality checks
+для последней ревизии PR. Для пропущенного деплоя версия на ВМ может
+отличаться от HEAD ветки.
 
 ## Ресурсы
 
@@ -35,7 +41,13 @@ Production-образ включает Chromium Headless Shell. Python-зави�
 
 VM раз в минуту анонимно проверяет публичный тег `master` системным timer. После
 pull используется digest, поэтому во время запуска mutable-тег уже не участвует.
-Unit-файлы и конфигурация Nginx находятся в [deployment](../deployment).
+Unit-файлы находятся в [deployment](../deployment). Шаблон
+[nginx-ubas.conf](../deployment/nginx-ubas.conf) обслуживает только backend по HTTP.
+При восстановлении ВМ сохраните действующий конфиг сайта из
+`/etc/nginx/sites-available/ubas`, включая frontend на 8080, API на 8000,
+оба пути версий и HTTPS. Восстановите сертификат или выпустите новый,
+проверьте `nginx -t`, `certbot.timer` и `certbot renew --dry-run`.
+
 Проверка использует отдельный пустой Docker config `/opt/ubas/.docker-ghcr`, чтобы
 сохранённые credentials других registry не влияли на анонимный GHCR pull. Загрузка
 образа ограничена десятью минутами; после ошибки timer повторяет попытку.

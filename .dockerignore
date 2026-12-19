@@ -1,4 +1,6 @@
 .git/
+.tmp/
+ubas-locals.zip
 .venv/
 **/__pycache__/
 **/*.py[cod]

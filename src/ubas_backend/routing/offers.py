@@ -102,8 +102,6 @@ class TicketSearch:
                     response = await self.provider.search(query)
                 diagnostics.queries_finished += 1
                 diagnostics.offers_received += len(response.offers)
-                if not response.complete or len(response.offers) > query.limit:
-                    diagnostics.queries_incomplete += 1
                 return response
             except FlightProviderError, TimeoutError:
                 diagnostics.queries_finished += 1
@@ -152,8 +150,8 @@ class TicketSearch:
                     )
                     continue
                 diagnostics.warnings.extend(response.warnings)
-                incomplete = not response.complete or len(response.offers) > query.limit
-                if incomplete:
+                if not response.complete or len(response.offers) > query.limit:
+                    diagnostics.queries_incomplete += 1
                     diagnostics.source_gap(
                         f"incomplete_provider:{query.origin}:{query.destination}"
                     )

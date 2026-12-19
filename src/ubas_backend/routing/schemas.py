@@ -6,12 +6,12 @@ from typing import Annotated, Literal, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
     HttpUrl,
-    field_validator,
     model_validator,
 )
 
@@ -32,19 +32,21 @@ class Money(Model):
     currency: Code = "RUB"
 
 
+def _validate_timezone(value: str) -> str:
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError) as error:
+        raise ValueError("Unknown IANA timezone") from error
+    return value
+
+
+TimezoneName = Annotated[str, AfterValidator(_validate_timezone)]
+
+
 class Airport(Model):
     code: Code
     city_code: Code
-    timezone: str
-
-    @field_validator("timezone")
-    @classmethod
-    def valid_timezone(cls, value: str) -> str:
-        try:
-            ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError) as error:
-            raise ValueError("Unknown IANA timezone") from error
-        return value
+    timezone: TimezoneName
 
 
 class FlightSegment(Model):
@@ -154,21 +156,12 @@ class CityProfile(Model):
     city_code: Code
     name: str = Field(min_length=1)
     country_code: CountryCode
-    timezone: str
+    timezone: TimezoneName
     tourism_score: float = Field(ge=0, le=100)
     minimum_visit_hours: PositiveHours = 3
     rewarding_visit_hours: PositiveHours = 16
     hotel_per_night: Money | None = None
     visas: tuple[VisaPolicy, ...] = ()
-
-    @field_validator("timezone")
-    @classmethod
-    def valid_timezone(cls, value: str) -> str:
-        try:
-            ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError) as error:
-            raise ValueError("Unknown IANA timezone") from error
-        return value
 
     @model_validator(mode="after")
     def valid_profile(self) -> Self:
