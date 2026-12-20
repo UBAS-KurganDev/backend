@@ -62,7 +62,12 @@ class CityDirectory(CityRepository, Protocol):
     """Read-only catalog browsing; not required by the route planner."""
 
     async def list_by_tourism(
-        self, *, limit: int = 100, min_tourism_score: float = 0
+        self,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+        min_tourism_score: float = 0,
+        query: str | None = None,
     ) -> tuple[CityProfile, ...]: ...
 
 

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import URL, Engine, case, create_engine, delete, func, select
+from sqlalchemy import URL, Engine, case, create_engine, delete, func, or_, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
@@ -111,6 +111,15 @@ def _insert_links(session: Session, links: tuple[FlightLink, ...]) -> None:
         )
 
 
+def _contains_pattern(query: str) -> str:
+    """Case-insensitive substring search; caller text is escaped as a literal."""
+
+    escaped = (
+        query.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    )
+    return f"%{escaped}%"
+
+
 def _read_engine(path: Path) -> Engine:
     path = path.resolve()
     if not path.is_file():
@@ -171,20 +180,34 @@ class SqliteCityRepository:
         self._engine.dispose()
 
     async def list_by_tourism(
-        self, *, limit: int = 100, min_tourism_score: float = 0
+        self,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+        min_tourism_score: float = 0,
+        query: str | None = None,
     ) -> tuple[CityProfile, ...]:
         def read() -> tuple[CityProfile, ...]:
             raw_score = func.json_extract(CityRow.profile_json, "$.tourism_score")
             version = func.json_extract(CityRow.profile_json, "$.profile_version")
+            name = func.json_extract(CityRow.profile_json, "$.name")
             score = case((version.is_(None), raw_score * 100), else_=raw_score)
-            with Session(self._engine) as session:
-                rows = session.scalars(
-                    select(CityRow.profile_json)
-                    .where(score >= min_tourism_score)
-                    .order_by(score.desc(), CityRow.city_code)
-                    .limit(limit)
+            statement = select(CityRow.profile_json).where(score >= min_tourism_score)
+            if query:
+                pattern = _contains_pattern(query)
+                statement = statement.where(
+                    or_(
+                        func.lower(CityRow.city_code).like(pattern, escape="\\"),
+                        func.lower(name).like(pattern, escape="\\"),
+                    )
                 )
-                return tuple(_city_profile(raw) for raw in rows)
+            statement = (
+                statement.order_by(score.desc(), CityRow.city_code)
+                .limit(limit)
+                .offset(offset)
+            )
+            with Session(self._engine) as session:
+                return tuple(_city_profile(raw) for raw in session.scalars(statement))
 
         return await asyncio.to_thread(read)
 

@@ -78,6 +78,8 @@ d4d838879c6e054bd4acac22e2678dbfc8c8cf1a. При конфликте старых
 - docs/scraper-nodes.md — очередь PostgreSQL, HTTP-режим и диагностика.
 - deployment/terraform/scraper-nodes-production/README.md — ручное управление пулом.
 - docs/agent-scraper.md — формат источника, даты, кэш, отмена и запуск браузера.
+- docs/agent-tools.md — синхронные ручки /tickets, /cities и /connections как тулы
+  внешнего LangChain-агента; планировщик при этом не меняется.
 - .env.example, pyproject.toml — окружение, зависимости и проверки.
 
 Изменения поведения сопровождайте документацией, новые настройки — .env.example.

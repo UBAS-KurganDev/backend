@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from ubas_backend.api.cities import router as cities_router
 from ubas_backend.api.router import router
+from ubas_backend.api.tickets import router as tickets_router
 from ubas_backend.runtime import Runtime, create_runtime
 from ubas_backend.settings import Settings, load_cors_origins
 
@@ -23,6 +24,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.query_manager = runtime.manager
     app.state.cities = runtime.cities
+    app.state.topology = runtime.topology
+    app.state.tickets = runtime.tickets
     if runtime.worker is not None:
         runtime.worker.start()
     try:
@@ -42,6 +45,7 @@ def create_app(*, cors_origins: tuple[str, ...] | None = None) -> FastAPI:
     )
     app.include_router(router, prefix="/api/v1")
     app.include_router(cities_router, prefix="/api/v1")
+    app.include_router(tickets_router, prefix="/api/v1")
     return app
 
 
@@ -50,7 +54,7 @@ app = create_app()
 
 def main() -> None:
     """Run the ASGI server on http://127.0.0.1:8000."""
-    uvicorn.run("ubas_backend.main:app", host="127.0.0.1", port=8000)
+    uvicorn.run("ubas_backend.main:app", host="127.0.0.1", port=8001)
 
 
 if __name__ == "__main__":

@@ -12,12 +12,18 @@ from ubas_backend.query_manager.service import QueryManager
 from ubas_backend.query_manager.worker import QueryWorker
 from ubas_backend.routing.planner import RoutePlanner
 from ubas_backend.routing.policy import RequestPolicy
-from ubas_backend.routing.ports import AsyncCloseable, CityDirectory, FlightProvider
+from ubas_backend.routing.ports import (
+    AsyncCloseable,
+    CityDirectory,
+    FlightProvider,
+    TopologyRepository,
+)
 from ubas_backend.routing.storage import (
     SqliteCityRepository,
     SqliteGeographyRepository,
     SqliteTopologyRepository,
 )
+from ubas_backend.routing.tickets import RawTicketSearch
 from ubas_backend.settings import Settings
 
 
@@ -36,15 +42,23 @@ def _load_provider(target: str) -> FlightProvider:
     return cast("FlightProvider", provider)
 
 
-def create_planner(settings: Settings, resources: AsyncExitStack) -> RoutePlanner:
+def create_planner(
+    settings: Settings,
+    resources: AsyncExitStack,
+    *,
+    provider: FlightProvider | None = None,
+    topology: TopologyRepository | None = None,
+) -> RoutePlanner:
     """Choose concrete repositories here; the planner depends only on protocols."""
-    provider = _load_provider(settings.flight_provider_factory)
-    if isinstance(provider, AsyncCloseable):
-        resources.push_async_callback(provider.aclose)
+    if provider is None:
+        provider = _load_provider(settings.flight_provider_factory)
+        if isinstance(provider, AsyncCloseable):
+            resources.push_async_callback(provider.aclose)
 
     path = settings.catalog_path or Path("var/catalog.sqlite3")
-    topology = SqliteTopologyRepository(path)
-    resources.callback(topology.close)
+    if topology is None:
+        topology = SqliteTopologyRepository(path)
+        resources.callback(topology.close)
     cities = SqliteCityRepository(path)
     resources.callback(cities.close)
     geography = SqliteGeographyRepository(path)
@@ -64,6 +78,8 @@ class Runtime:
     worker: QueryWorker | None
     resources: AsyncExitStack
     cities: CityDirectory
+    topology: TopologyRepository
+    tickets: RawTicketSearch | None
 
     async def close(self) -> None:
         await self.resources.aclose()
@@ -85,12 +101,28 @@ async def create_runtime(settings: Settings, *, include_worker: bool) -> Runtime
             settings.catalog_path or Path("var/catalog.sqlite3")
         )
         resources.callback(geography.close)
+        topology = SqliteTopologyRepository(
+            settings.catalog_path or Path("var/catalog.sqlite3")
+        )
+        resources.callback(topology.close)
         manager = QueryManager(
             repository, RequestPolicy(settings.planner_config), geography
         )
+        flights: FlightProvider | None = None
+        if settings.flight_provider_factory:
+            flights = _load_provider(settings.flight_provider_factory)
+            if isinstance(flights, AsyncCloseable):
+                resources.push_async_callback(flights.aclose)
+        tickets = (
+            RawTicketSearch(flights, settings.planner_config)
+            if flights is not None
+            else None
+        )
         worker = None
         if include_worker:
-            planner = create_planner(settings, resources)
+            planner = create_planner(
+                settings, resources, provider=flights, topology=topology
+            )
             worker = QueryWorker(
                 repository,
                 planner,
@@ -106,7 +138,12 @@ async def create_runtime(settings: Settings, *, include_worker: bool) -> Runtime
         )
         resources.callback(cities.close)
         return Runtime(
-            manager=manager, worker=worker, resources=resources, cities=cities
+            manager=manager,
+            worker=worker,
+            resources=resources,
+            cities=cities,
+            topology=topology,
+            tickets=tickets,
         )
     except BaseException:
         await resources.aclose()

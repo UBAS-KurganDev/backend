@@ -139,6 +139,20 @@ class MappingTests(unittest.TestCase):
         self.assertFalse(result.complete)
         self.assertIn("agent_mapping:query_mismatch", result.warnings)
 
+    def test_city_code_request_accepts_any_airport_of_the_city(self):
+        """Городской запрос MOW принимает билет с вылетом из любого аэропорта."""
+        value = one_ticket()
+        flights = raw_ticket(value)["flights_info"]
+        flights[0]["departure_airport"] = "DME"
+        flights[0]["arrival_airport"] = "DXB"
+        flights[0]["arrival_local_time"] = "13:00"
+        flights[1]["departure_airport"] = "DXB"
+        flights[1]["departure_local_time"] = "15:00"
+        result = map_response(value, request(origin="MOW"))
+        self.assertTrue(result.complete, result.warnings)
+        self.assertEqual(len(result.offers), 1)
+        self.assertEqual(result.offers[0].segments[0].origin.city_code, "MOW")
+
     def test_known_ground_station_is_excluded_but_unknown_airport_is_an_error(self):
         value = one_ticket()
         raw_ticket(value)["flights_info"][0]["departure_airport"] = "СТЗ"

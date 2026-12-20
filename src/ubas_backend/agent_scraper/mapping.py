@@ -76,7 +76,7 @@ def _is_economy_ticket(flights: list[dict[str, Any]]) -> bool:
         for value in (flight.get("service_class"),)
     }
     # A mixed-cabin ticket is outside the economy scope as a whole.
-    if cabins.intersection({"бизнес", "business", "премиум эконом", "premium economy"}):
+    if cabins.intersection({"бизнес", "business"}):
         return False
     if not cabins.issubset({"эконом", "economy"}):
         raise MappingFailure("unsupported_cabin")
@@ -135,7 +135,6 @@ def _ticket(
     occurrence: str,
     lookup: AirportLookup,
     max_segments: int,
-    city_search: bool,
 ) -> TicketOffer | None:
     if raw.get("dir_number") != 1:
         raise MappingFailure("unsupported_direction")
@@ -162,23 +161,25 @@ def _ticket(
     ):
         raise MappingFailure("passengers_mismatch")
     segments = tuple(_segment(flight, lookup) for flight in flights)
-    if city_search:
-        expected_origin_city = request.origin
-        expected_destination_city = request.destination
-    else:
-        expected_origin_city = _airport(request.origin, lookup).city_code
-        expected_destination_city = _airport(request.destination, lookup).city_code
+    # A city code such as MOW is not an airport: match by city and accept any
+    # of its airports. An airport code keeps the per-airport partition below.
+    origin_airport = lookup(request.origin)
+    destination_airport = lookup(request.destination)
+    origin_city = origin_airport.city_code if origin_airport else request.origin
+    destination_city = (
+        destination_airport.city_code if destination_airport else request.destination
+    )
     if (
-        segments[0].origin.city_code != expected_origin_city
-        or segments[-1].destination.city_code != expected_destination_city
+        segments[0].origin.city_code != origin_city
+        or segments[-1].destination.city_code != destination_city
         or segments[0].departure_at.date() != request.depart_date
     ):
         raise MappingFailure("query_mismatch")
     # Source expands airport searches to the whole city. Partition by requested
     # airports: the provider queries each airport pair, preserving genuine duplicates.
-    if not city_search and (
-        segments[0].origin.code != request.origin
-        or segments[-1].destination.code != request.destination
+    if (origin_airport is not None and segments[0].origin.code != request.origin) or (
+        destination_airport is not None
+        and segments[-1].destination.code != request.destination
     ):
         return None
     price = _price(raw.get("price"), currency)
@@ -206,7 +207,6 @@ def map_response(
     *,
     airport_lookup: AirportLookup = airport_for_code,
     max_segments: int = 4,
-    city_search: bool = False,
 ) -> FlightSearchResult:
     data = captured.data
     if data.get("status") != "Ready":
@@ -230,7 +230,6 @@ def map_response(
                                 f"{section}:{group_index}:{index}:{number}",
                                 airport_lookup,
                                 max_segments,
-                                city_search,
                             )
                             if ticket is not None:
                                 offers.append(ticket)

@@ -186,7 +186,8 @@ docker compose logs -f api
 
 Без профиля worker запускаются только PostgreSQL и API.
 Compose строит внутренний PostgreSQL URL из POSTGRES_*; UBAS_DATABASE_URL нужен
-локальным командам uv. PostgreSQL не публикует порт на хост.
+локальным командам uv. PostgreSQL публикуется только на 127.0.0.1; порт хоста задаёт
+UBAS_POSTGRES_HOST_PORT (по умолчанию 5432), тот же порт укажите в UBAS_DATABASE_URL.
 UBAS_HTTP_PORT меняет HTTP-порт (по умолчанию 8000).
 
 Имя проекта — ubas-backend; PostgreSQL сохраняется в volume

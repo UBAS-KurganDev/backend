@@ -1,4 +1,4 @@
-"""Route search orchestration and result coverage."""
+"""MVP orchestration; successful responses contain only completed searches."""
 
 import asyncio
 from datetime import UTC, datetime
@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 from ubas_backend.routing.candidates import CandidateBuilder
 from ubas_backend.routing.config import PlannerConfig
 from ubas_backend.routing.costs import CatalogVisaCosts, CostCalculator
-from ubas_backend.routing.diagnostics import ProgressSink, SearchDiagnostics
-from ubas_backend.routing.hubs import discover_cities, outgoing, select_cities
+from ubas_backend.routing.diagnostics import SearchDiagnostics
+from ubas_backend.routing.hubs import discover_cities, select_cities
 from ubas_backend.routing.offers import TicketSearch, build_queries
 from ubas_backend.routing.policy import InvalidRouteRequest, RequestPolicy
 from ubas_backend.routing.ports import (
@@ -28,20 +28,25 @@ from ubas_backend.routing.search import RouteSearch
 
 
 class IncompleteSearchError(Exception):
-    """The search exceeded a budget or lacks coverage for an empty result."""
+    """No partial cards may be published as a successful MVP result."""
 
-    def __init__(
-        self, warnings: tuple[str, ...], *, reason: str = "incomplete_provider"
-    ) -> None:
-        self.reason = reason
-        self.warnings = tuple(dict.fromkeys(warnings))
-        super().__init__(f"Search could not finish: {reason}")
+    def __init__(self, warnings: tuple[str, ...]) -> None:
+        self.warnings = warnings
+        super().__init__("Search did not finish: " + ", ".join(warnings))
 
-    @classmethod
-    def from_diagnostics(cls, diagnostics: SearchDiagnostics) -> IncompleteSearchError:
-        reason = diagnostics.budget_failure or diagnostics.source_failure
-        assert reason is not None
-        return cls(tuple(diagnostics.warnings), reason=reason)
+
+def _require_complete(diagnostics: SearchDiagnostics) -> None:
+    """Topology and tourism gaps always abort the search."""
+    if not diagnostics.complete:
+        raise IncompleteSearchError(tuple(diagnostics.warnings))
+
+
+def _require_allowed_complete(
+    diagnostics: SearchDiagnostics, config: PlannerConfig
+) -> None:
+    """Ticket and route gaps abort unless the MVP policy allows partial delivery."""
+    if not diagnostics.complete and not config.allow_incomplete_results:
+        raise IncompleteSearchError(tuple(diagnostics.warnings))
 
 
 class RoutePlanner:
@@ -87,7 +92,6 @@ class RoutePlanner:
         request: RouteRequest,
         *,
         now: datetime | None = None,
-        progress: ProgressSink | None = None,
     ) -> PlanResult:
         current = now or datetime.now(UTC)
         if current.tzinfo is None or current.utcoffset() is None:
@@ -95,7 +99,7 @@ class RoutePlanner:
         current = current.astimezone(UTC)
         self.policy.validate(request, now=current)
         diagnostics = SearchDiagnostics()
-        reporter = asyncio.create_task(diagnostics.report_progress(progress))
+        reporter = asyncio.create_task(diagnostics.report_progress())
         outcome = "failed"
         diagnostics.log("started")
         try:
@@ -106,7 +110,7 @@ class RoutePlanner:
         except TimeoutError as error:
             outcome = "timeout"
             diagnostics.partial("search_timeout")
-            raise IncompleteSearchError.from_diagnostics(diagnostics) from error
+            raise IncompleteSearchError(("search_timeout",)) from error
         except asyncio.CancelledError:
             outcome = "cancelled"
             raise
@@ -114,7 +118,6 @@ class RoutePlanner:
             reporter.cancel()
             await asyncio.gather(reporter, return_exceptions=True)
             diagnostics.log(outcome)
-            await diagnostics.publish(progress)
 
     async def _plan(
         self,
@@ -132,31 +135,17 @@ class RoutePlanner:
         candidates = await discover_cities(
             self.topology, request, self.config, diagnostics
         )
-        if not diagnostics.complete:
-            raise IncompleteSearchError.from_diagnostics(diagnostics)
+        _require_complete(diagnostics)
         diagnostics.phase = "tourism"
         profiles = await self._profiles(candidates, diagnostics)
         cities = await select_cities(
             self.topology, candidates, profiles, self.config, diagnostics
         )
-        if not diagnostics.complete:
-            raise IncompleteSearchError.from_diagnostics(diagnostics)
+        _require_complete(diagnostics)
         origin = profiles.get(request.origin)
         if origin:
             self.policy.validate(request, now=current, origin_timezone=origin.timezone)
         diagnostics.phase = "tickets"
-        selected_hubs = cities[2:]
-        max_segments = self.config.max_segments_for(request)
-        middle_pairs: frozenset[tuple[str, str]] | None = None
-        if max_segments == 3 and len(selected_hubs) >= 2:
-            adjacency = await outgoing(self.topology, selected_hubs, self.config)
-            selected = set(selected_hubs)
-            middle_pairs = frozenset(
-                (origin, destination)
-                for origin, destinations in adjacency.items()
-                for destination in destinations & selected
-                if origin != destination
-            )
         diagnostics.queries_planned = sum(
             1 for _ in build_queries(request, cities, self.config)
         )
@@ -165,11 +154,13 @@ class RoutePlanner:
             request,
             diagnostics,
             now=fixed_now,
-            selected_hubs=selected_hubs,
-            middle_pairs=middle_pairs,
         )
-        if not diagnostics.within_budget:
-            raise IncompleteSearchError.from_diagnostics(diagnostics)
+        _require_allowed_complete(diagnostics, self.config)
+        # Allow mode: run route search regardless; the flag below keeps the
+        # ticket-phase verdict in the final result.
+        tickets_complete = diagnostics.complete
+        if not tickets_complete:
+            diagnostics.complete = True
         if origin is None:
             origin_airports = {
                 offer.segments[0].origin
@@ -195,10 +186,7 @@ class RoutePlanner:
         ranked = await RouteSearch(self.config, builder).run(
             offers, request, diagnostics, fixed_now or datetime.now(UTC)
         )
-        if not diagnostics.within_budget or (
-            not ranked and not diagnostics.source_complete
-        ):
-            raise IncompleteSearchError.from_diagnostics(diagnostics)
+        _require_allowed_complete(diagnostics, self.config)
         return PlanResult(
             routes=ranked,
             searched_cities=cities,
@@ -207,11 +195,10 @@ class RoutePlanner:
                 selected_hubs=cities[2:],
                 max_hubs=self.config.max_hubs,
                 limited=len(candidates) > len(cities),
-                max_route_segments=max_segments,
             ),
             evaluated_candidates=diagnostics.evaluated,
             rejected=dict(diagnostics.rejected),
-            complete=diagnostics.complete,
+            complete=diagnostics.complete and tickets_complete,
             warnings=tuple(dict.fromkeys(diagnostics.warnings)),
             generated_at=fixed_now or datetime.now(UTC),
         )

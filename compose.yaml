@@ -4,6 +4,7 @@ x-database-environment: &database-environment
   POSTGRES_DB: ${POSTGRES_DB:-ubas}
   POSTGRES_USER: ${POSTGRES_USER:-ubas}
   POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+  POSTGRES_PORT: ${POSTGRES_PORT:-5432}
 
 x-application: &application
   build:
@@ -33,7 +34,7 @@ services:
     image: postgres:18-bookworm
     restart: unless-stopped
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${UBAS_POSTGRES_HOST_PORT:-5432}:5432"
     environment: *database-environment
     volumes:
       - postgres_data:/var/lib/postgresql
@@ -45,6 +46,21 @@ services:
       timeout: 3s
       retries: 20
       start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: [redis-server, --appendonly, "yes", --save, ""]
+    ports:
+      - "127.0.0.1:${UBAS_REDIS_HOST_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
 
   api:
     <<: *application
@@ -63,7 +79,7 @@ services:
         - -c
         - >-
           import urllib.request;
-          urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=2).close()
+          urllib.request.urlopen('http://127.0.0.1:8001/openapi.json', timeout=2).close()
       interval: 10s
       timeout: 3s
       retries: 12
@@ -76,6 +92,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
       api:
         condition: service_healthy
     environment:
@@ -84,7 +102,7 @@ services:
       UBAS_AGENT_HEADLESS: ${UBAS_AGENT_HEADLESS:-true}
       UBAS_AGENT_TRANSPORT: ${UBAS_AGENT_TRANSPORT:-http}
       UBAS_AGENT_TOPOLOGY_SNAPSHOT_PATH: ${UBAS_AGENT_TOPOLOGY_SNAPSHOT_PATH:-}
-      UBAS_AGENT_REDIS_URL: ${UBAS_AGENT_REDIS_URL:-}
+      UBAS_AGENT_REDIS_URL: ${UBAS_AGENT_REDIS_URL:-redis://redis:6380/0}
       UBAS_AGENT_CACHE_TTL_SECONDS: ${UBAS_AGENT_CACHE_TTL_SECONDS:-1800}
       UBAS_AGENT_CACHE_MAX_ENTRIES: ${UBAS_AGENT_CACHE_MAX_ENTRIES:-1024}
       UBAS_AGENT_CACHE_MAX_BYTES: ${UBAS_AGENT_CACHE_MAX_BYTES:-33554432}
@@ -125,3 +143,4 @@ services:
 
 volumes:
   postgres_data:
+  redis_data:
