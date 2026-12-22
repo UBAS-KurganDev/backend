@@ -163,6 +163,7 @@ resource "yandex_compute_instance" "node" {
   metadata = merge(
     { "user-data" = local.cloud_init[count.index] },
     var.queue_host == null ? {} : { "ubas-queue-host" = var.queue_host },
+    var.redis_host == null ? {} : { "ubas-redis-host" = var.redis_host },
     var.ssh_public_key == "" ? {} : {
       "ssh-keys" = "ubuntu:${var.ssh_public_key}"
     },

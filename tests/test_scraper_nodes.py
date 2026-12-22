@@ -12,7 +12,11 @@ from pydantic import ValidationError
 
 from ubas_backend.agent_scraper.config import Settings
 from ubas_backend.agent_scraper.models import CapturedOffers, SearchRequest
-from ubas_backend.agent_scraper.node_api import cloud_queue_url, create_node_app
+from ubas_backend.agent_scraper.node_api import (
+    cloud_cache_settings,
+    cloud_queue_url,
+    create_node_app,
+)
 from ubas_backend.agent_scraper.nodes import NodePool, NodeSearchService
 from ubas_backend.agent_scraper.provider import (
     AgentFlightProvider,
@@ -55,6 +59,26 @@ def mock_transport(handler):  # type: ignore[no-untyped-def]
 
 
 class NodeSettingsTests(unittest.TestCase):
+    @patch("ubas_backend.agent_scraper.node_api.httpx.get")
+    def test_cloud_cache_is_optional_and_respects_explicit_url(self, get):
+        explicit = node_settings(redis_url="redis://localhost")
+        self.assertIs(cloud_cache_settings(explicit), explicit)
+        settings = node_settings(node_revision="revision", node_token="test")
+        get.assert_not_called()
+        for status, value in [(404, ""), (500, ""), (200, "8.8.8.8")]:
+            get.return_value = httpx.Response(
+                status, text=value, request=httpx.Request("GET", "http://metadata")
+            )
+            self.assertIs(cloud_cache_settings(settings), settings)
+        get.return_value = httpx.Response(
+            200, text="10.0.0.1", request=httpx.Request("GET", "http://metadata")
+        )
+        configured = cloud_cache_settings(settings)
+        self.assertTrue(get.call_args.args[0].endswith("/ubas-redis-host"))
+        url = configured.redis_url.get_secret_value()
+        self.assertTrue(url.endswith("@10.0.0.1:6379/0"))
+        self.assertNotIn(url, repr(configured))
+
     @patch("ubas_backend.agent_scraper.node_api.httpx.get")
     def test_cloud_queue_requires_private_metadata(self, get):
         self.assertIsNone(cloud_queue_url(node_settings()))

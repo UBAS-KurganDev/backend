@@ -59,6 +59,12 @@ variable "image" {
   }
 }
 
+variable "redis_host" {
+  description = "Private IPv4 of the shared scraper cache."
+  type        = string
+  default     = null
+}
+
 variable "queue_host" {
   description = "Private IPv4 of the PostgreSQL queue proxy for managed nodes."
   type        = string

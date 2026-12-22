@@ -90,6 +90,43 @@ ubas-queue.socket и ubas-queue.service, пересылка на 127.0.0.1:5432)
 его с прежними URL и токеном. Локальный режим с явным флагом на ноде
 использует UBAS_DATABASE_URL напрямую и не запускает HTTP.
 
+## Общий кэш скрапера
+
+На ubas-backend контейнер `ubas-redis` работает отдельно от Compose с
+перезапуском unless-stopped. Docker публикует 6379 на 10.42.0.22. В группе
+безопасности разрешены только частные IP трёх нод. При замене ноды
+обновите правила и для 6379, и для 15432. Redis работает внутри частной
+сети без TLS. Не открывайте порт в интернет.
+
+Worker получает `UBAS_AGENT_REDIS_URL` из /opt/ubas/.env. Управляемые ноды
+читают атрибут ВМ `ubas-redis-host` при старте, если URL явно не задан.
+Параметр Terraform — `redis_host`. Пароль пользователя scraper вычисляется
+как hex HMAC-SHA256 от `ubas-redis-v1:<частный IPv4 Redis>` с ключом
+UBAS_AGENT_NODE_TOKEN. При смене токена согласованно обновите ACL, URL
+воркера, пароль роли очереди и настройки нод. Файл /opt/ubas/redis/users.acl
+содержит хеши паролей. Пользователь default выключен, scraper получает GET
+и SET только для `ubas:agent:v2:*` и команды подключения. Наблюдатель
+observer может проверить INFO, CLIENT LIST и TTL. Его пароль хранится
+в /opt/ubas/redis/observer с правами 0600.
+
+Для восстановления контейнера на той же ВМ с сохранённым ACL и сетью
+`ubas-cache` используйте следующую команду. Данные кэша одноразовые,
+при рестарте прогреваются заново.
+
+```sh
+docker run -d --name ubas-redis --restart unless-stopped --memory=384m --memory-swap=384m \
+ --network ubas-cache --publish 10.42.0.22:6379:6379 \
+ --user 999:1000 --cap-drop=ALL --security-opt=no-new-privileges \
+ --mount type=bind,src=/opt/ubas/redis/users.acl,dst=/etc/users.acl,readonly \
+ --tmpfs /data:rw,noexec,nosuid,size=8m \
+ redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2 \
+ redis-server --aclfile /etc/users.acl --save "" --appendonly no --maxmemory 256mb --maxmemory-policy allkeys-lru
+```
+
+Для отключения очистите URL в .env воркера и удалите атрибут
+`ubas-redis-host` на ВМ и в Terraform. Перезапустите процессы.
+Очередь продолжит работать в PostgreSQL.
+
 ## Порядок обновления
 
 1. GitHub Actions получает встроенный короткоживущий `GITHUB_TOKEN`.
