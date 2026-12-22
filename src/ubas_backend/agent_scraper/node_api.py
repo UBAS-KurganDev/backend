@@ -12,6 +12,7 @@ from typing import Annotated, cast
 import httpx
 import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from pydantic import SecretStr
 
 from ubas_backend.agent_scraper.config import Settings
 from ubas_backend.agent_scraper.local_service import create_local_service
@@ -25,14 +26,13 @@ from ubas_backend.routing.ports import FlightProviderError
 logger = logging.getLogger(__name__)
 
 
-def cloud_queue_url(settings: Settings) -> str | None:
-    """Existing Terraform VMs supply a deployment token and check /healthz."""
+def _cloud_host(settings: Settings, attribute: str) -> IPv4Address | None:
     if not settings.node_revision or not settings.node_token:
         return None
     try:
         response = httpx.get(
             "http://169.254.169.254/computeMetadata/v1/instance/attributes/"
-            "ubas-queue-host",
+            f"ubas-{attribute}-host",
             headers={"Metadata-Flavor": "Google"},
             timeout=2,
             trust_env=False,
@@ -45,10 +45,33 @@ def cloud_queue_url(settings: Settings) -> str | None:
     response.raise_for_status()
     host = IPv4Address(response.text.strip())
     if not host.is_private or host.is_loopback or host.is_link_local:
-        raise ValueError("Expected private queue host")
+        raise ValueError("Expected private service host")
+    return host
+
+
+def cloud_queue_url(settings: Settings) -> str | None:
+    host = _cloud_host(settings, "queue")
+    if not host or not settings.node_token:
+        return None
     key = settings.node_token.get_secret_value().encode()
     password = hmac.digest(key, f"ubas-scraper-v1:{host}".encode(), "sha256").hex()
     return f"postgresql://ubas_scraper:{password}@{host}:15432/ubas"
+
+
+def cloud_cache_settings(settings: Settings) -> Settings:
+    if settings.redis_url is not None or not settings.node_token:
+        return settings
+    try:
+        host = _cloud_host(settings, "redis")
+    except httpx.HTTPError, ValueError:
+        logger.warning("scraper_cache_metadata_invalid")
+        return settings
+    if host is None:
+        return settings
+    key = settings.node_token.get_secret_value().encode()
+    password = hmac.digest(key, f"ubas-redis-v1:{host}".encode(), "sha256").hex()
+    url = SecretStr(f"redis://scraper:{password}@{host}:6379/0")
+    return settings.model_copy(update={"redis_url": url})
 
 
 async def _wait_for_disconnect(request: Request) -> None:
@@ -148,7 +171,9 @@ def main() -> None:
         asyncio.run(run_node(settings))
         return
     uvicorn.run(
-        create_node_app(settings, queue_url=cloud_queue_url(settings)),
+        create_node_app(
+            cloud_cache_settings(settings), queue_url=cloud_queue_url(settings)
+        ),
         host=arguments.host,
         port=arguments.port,
         log_level="info",
