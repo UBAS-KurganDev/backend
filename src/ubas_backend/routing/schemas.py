@@ -80,6 +80,8 @@ class TicketOffer(Model):
     checked_baggage_included: bool | None = None
     baggage_description: str | None = None
     protected_connection: bool = False
+    ticket_url: HttpUrl | None = None
+    search_url: HttpUrl | None = None
     booking_url: HttpUrl | None = Field(default=None, exclude=True)
     fetched_at: AwareDatetime
     expires_at: AwareDatetime | None = None
