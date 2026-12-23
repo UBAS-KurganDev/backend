@@ -65,6 +65,9 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
         for name, definition in spec["components"]["schemas"].items():
             if name.startswith("TicketOffer") and not name.endswith("Input"):
                 self.assertNotIn("booking_url", definition["properties"])
+                for field in ("ticket_url", "search_url"):
+                    self.assertIn(field, definition["properties"])
+                    self.assertNotIn(field, definition["required"])
 
     def test_transfer_modes_have_distinct_fingerprints_and_keep_legacy_keys_valid(self):
         request = RouteRequest(

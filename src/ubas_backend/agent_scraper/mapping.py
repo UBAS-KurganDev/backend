@@ -13,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from pydantic import ValidationError
+from pydantic import HttpUrl, ValidationError
 
 from ubas_backend.agent_scraper.airports import airport_for_code
 from ubas_backend.agent_scraper.models import CapturedOffers, SearchRequest
@@ -185,8 +185,15 @@ def _ticket(
     checked, description = _baggage(flights)
     # Hash source IDs: do not expose anonymous search/session tokens to the client.
     offer_id = hashlib.sha256(f"{identifier}:{occurrence}".encode()).hexdigest()
+    search_url = request.search_url
+    price_hash = raw.get("price_hash")
+    ticket_url = None
+    if isinstance(price_hash, str) and re.fullmatch(r"[0-9a-fA-F]{32}", price_hash):
+        ticket_url = HttpUrl(f"{search_url}&priceHash0={price_hash}")
     return TicketOffer(
         provider="agent-ru",
+        ticket_url=ticket_url,
+        search_url=HttpUrl(search_url),
         offer_id=offer_id,
         segments=segments,
         total_price=price,

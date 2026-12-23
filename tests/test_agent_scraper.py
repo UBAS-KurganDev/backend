@@ -106,6 +106,37 @@ def raw_ticket(value):
 
 
 class MappingTests(unittest.TestCase):
+    def test_share_link_belongs_to_each_alternative_across_all_its_flights(self):
+        value = one_ticket()
+        raw = raw_ticket(value)
+        raw["price_hash"] = "a" * 32
+        value.data["offers"][0]["offers"][0]["segments"].append(
+            {**raw, "price_hash": "b" * 32}
+        )
+        result = map_response(value, request())
+        self.assertTrue(result.complete, result.warnings)
+        tickets = result.model_dump(mode="json")["offers"]
+        self.assertEqual(len(tickets), 2)
+        for ticket, digit in zip(tickets, "ab", strict=True):
+            self.assertEqual(len(ticket["segments"]), 2)
+            self.assertEqual(ticket["search_url"], request().search_url)
+            self.assertEqual(
+                ticket["ticket_url"], f"{request().search_url}&priceHash0={digit * 32}"
+            )
+            self.assertNotIn("buy_id", ticket)
+
+    def test_invalid_or_missing_hash_keeps_search_link_and_offer(self):
+        for invalid in (None, "", 42, "a" * 32 + "&other=1", "x" * 32):
+            with self.subTest(invalid=invalid):
+                value = one_ticket()
+                if invalid is not None:
+                    raw_ticket(value)["price_hash"] = invalid
+                result = map_response(value, request())
+                self.assertTrue(result.complete, result.warnings)
+                (ticket,) = result.offers
+                self.assertIsNone(ticket.ticket_url)
+                self.assertEqual(str(ticket.search_url), request().search_url)
+
     def test_city_search_accepts_airports_from_multi_airport_city(self):
         value = one_ticket()
         first, second = raw_ticket(value)["flights_info"]
